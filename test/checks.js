@@ -3,6 +3,8 @@
 (() => {
   const DELAY = 300; // Largitude's hover delay, with "Wait before showing" at Normal
   const WARM_FOR = 1000; // how long after a popup closes the next image opens at once
+  const WARM_DELAY = 90; // how long the pointer rests on the next image then before it opens
+  const GRACE_MS = 150; // how long the popup stays as the pointer leaves its thumbnail
   const WHEEL_SETTLE = 150; // its pause that ends a wheel gesture
   // The wheel turned for the next image: the way that scrolls the page down.
   const NEXT = 120;
@@ -527,7 +529,7 @@
     // Just after a popup, the next opens at once.
     await wait(WARM_FOR + 100);
     let point = await hover(document, el);
-    await wait(DELAY / 2);
+    await wait(DELAY / 4);
     report(!isOpen(), 'waits for the pointer to rest before opening', WAIT);
     report(!!(await until(isOpen, 3000)), 'opens once the pointer has rested');
 
@@ -607,7 +609,7 @@
     let gone = false;
     const shrinking = await transformsDuring(async () => {
       moveTo(document, 2, 2);
-      gone = await until(() => host.style.display === 'none', 1000);
+      gone = await until(() => host.style.display === 'none', 1000 + GRACE_MS * 2);
     });
     const shrank = still || shrinking.some((value) => /scale\(0\.\d+\)/.test(value));
     report(!popupIn(document).open && gone && shrank, 'moving off, it fades out, shrinking back into the thumbnail, and goes', `display ${host.style.display}, transforms ${shrinking.join(' → ')}`);
@@ -698,15 +700,19 @@
     await wait(WARM_FOR + 100);
     await hover(document, first);
     await until(isOpen, 3000);
+    // Off to the page's margin long enough for it to close, then on to the next.
+    moveTo(document, 2, 2);
+    await frame();
+    await until(() => !isOpen(), 1000);
     moveTo(document, ...middle(second));
     await frame();
-    const quick = await until(isOpen, DELAY - 80);
+    const quick = await until(isOpen, WARM_DELAY + 60);
     report(!!quick, 'just after a popup, the next thumbnail opens without the usual wait', WAIT);
     scrollBy(0, 1);
     await until(() => !isOpen(), 1000);
     moveTo(document, ...middle(third));
     await frame();
-    await wait(DELAY / 2);
+    await wait(WARM_DELAY + 40);
     const waited = !isOpen();
     report(waited && !!(await until(isOpen, 3000)), 'once the page scrolls, the next one waits as usual', WAIT);
     scrollBy(0, -1);
@@ -727,9 +733,75 @@
     const at = performance.now();
     const entry = performance.getEntriesByName(address)[0];
     const ahead = entry ? Math.round(at - entry.startTime) : 0;
-    report(!!opened && ahead > DELAY / 4, 'the full image starts loading while the pointer rests, before the popup opens', entry ? `${ahead} ms before it opened` : 'it never loaded');
+    report(!!opened && ahead > DELAY / 6, 'the full image starts loading while the pointer rests, before the popup opens', entry ? `${ahead} ms before it opened` : 'it never loaded');
     await away(document);
     box.remove();
+  }
+
+  // Moving fast back and forth across an image, for longer than the wait, is passing over it: no popup. Stopped
+  // on it, the popup opens sooner than the whole wait.
+  async function checkSpeed() {
+    const el = document.querySelector('.case .target');
+    const isOpen = () => popupIn(document).open;
+    await away(document);
+    await wait(WARM_FOR + 100);
+    el.scrollIntoView({ block: 'center' });
+    await wait(100);
+    const rect = el.getBoundingClientRect();
+    const y = Math.round(rect.top + rect.height / 2);
+    const xs = [Math.round(rect.left + 30), Math.round(rect.right - 30)];
+    moveTo(document, xs[0], y);
+    await frame();
+    let opened = false;
+    for (let i = 1, end = performance.now() + DELAY + 300; performance.now() < end; i++) {
+      moveTo(document, xs[i % 2], y);
+      await wait(16);
+      opened = opened || isOpen();
+    }
+    report(!opened, "moving fast across an image, for longer than the wait, doesn't open it", WAIT);
+    const stopped = performance.now();
+    const shown = await until(isOpen, 3000);
+    const took = Math.round(performance.now() - stopped);
+    report(!!shown && took < DELAY - 40, 'once the pointer stops on it, it opens sooner than the whole wait', shown ? `${took} ms after it stopped` : 'it never opened');
+    await away(document);
+  }
+
+  // Straight from one thumbnail to the next like it along a row, the popup stays and changes to it, without the
+  // usual wait, moving over as it changes shape, to the side the pointer is moving away from. Slipping just off
+  // the thumbnail leaves it open. The images are small, so either side of the pointer shows them whole.
+  async function checkCarry() {
+    const row = document.createElement('div');
+    row.style.cssText = 'display: flex; justify-content: center; gap: 10px; padding: 24px 0';
+    const files = ['exact-200x150.svg?row=1', 'thumb-200x150.svg?row=2', 'exact-200x150.svg?row=3'];
+    row.innerHTML = files.map((file) => `<a href="images/${file}"><img src="images/thumb-200x150.svg" width="60" height="45" alt=""></a>`).join('');
+    document.body.append(row);
+    const [a, b] = row.querySelectorAll('img');
+    await away(document);
+    await wait(WARM_FOR + 100);
+    await hover(document, a);
+    const first = await until(() => popupIn(document).src === files[0], 3000);
+    const [ra, rb] = [a.getBoundingClientRect(), b.getBoundingClientRect()];
+    const target = { x: Math.round(rb.left + rb.width / 2), y: Math.round(rb.top + rb.height / 2) };
+    let quick = false;
+    const styles = await stylesDuring(async () => {
+      // Across the gap, then onto the next.
+      moveTo(document, Math.round(ra.right + 5), target.y);
+      await frame();
+      moveTo(document, target.x, target.y);
+      await frame();
+      quick = !!(await until(() => popupIn(document).src === files[1], DELAY - 80));
+    });
+    const closed = styles.some((style) => /opacity:\s*0\s*!/.test(style) || /display:\s*none/.test(style));
+    report(!!first && quick && !closed, 'moving straight on to the next thumbnail like it, the popup stays and changes to it without the usual wait', `first ${!!first}, changed ${quick}, closed between ${closed}`);
+    const popup = popupIn(document);
+    const reshaped = styles.some((style) => /transition:[^;]*left \d+ms/.test(style));
+    report(reshaped && popup.open && popup.box.right <= target.x, 'it moves over as it changes, to the side the pointer is moving away from', `box ${JSON.stringify(popup.box)}, pointer at ${target.x}, moved over ${reshaped}`);
+    moveTo(document, target.x, Math.round(rb.bottom + 8));
+    await frame();
+    await wait(GRACE_MS + 150);
+    report(popupIn(document).src === files[1], 'slipping just off the thumbnail, onto nothing else, leaves it open');
+    await away(document);
+    row.remove();
   }
 
   // A tall image opens wide enough to read, from its top; moving down the strip moves down the image, with a bar
@@ -889,11 +961,12 @@
     const isOpen = () => popupIn(document).open;
     await away(document);
     await settle({ delay: 700 });
+    // At Normal, it would be open by now, stopped on the image or not.
     await hover(document, el);
-    await wait(450);
+    await wait(330);
     const early = isOpen();
     const opened = await until(isOpen, 3000);
-    report(!early && opened, 'with "Wait before showing" at Long, the popup waits longer', `open at 450 ms ${early}, then ${!!opened}`);
+    report(!early && opened, 'with "Wait before showing" at Long, the popup waits longer', `open at 330 ms ${early}, then ${!!opened}`);
     await away(document);
     await settle(null);
   }
@@ -922,6 +995,8 @@
     await checkSizeAndInfo();
     await checkWarm();
     await checkLoadAhead();
+    await checkSpeed();
+    await checkCarry();
     await checkTall();
     await checkPageSteps();
     if (standalone) await checkMotion();

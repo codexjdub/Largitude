@@ -21,9 +21,14 @@
   const WHEEL_SETTLE = 150; // ms without wheel movement that ends a gesture, which moves one image at most
   const SHOWABLE_TYPES = /^image\/(?:jpeg|png|gif|webp|avif|bmp|svg\+xml)$/i;
   const HINT_ROOM = 32; // px kept under the popup for the line of keys: its 26 and the 6 between them
-  const WARM_FOR = 1000; // ms after a popup closes, as the pointer moves on, in which the next image opens at once
+  const WARM_FOR = 1000; // ms after the pointer leaves a popup's image in which the next image like it opens at once
   const WARM_DELAY = 90; // ms the pointer rests on the next image then, still, before it opens
   const TALL_THUMB = 60; // px: a thumbnail at least this tall moves a tall image along under the pointer
+  const GRACE_PX = 12; // px past a thumbnail's edges the pointer may slip, onto nothing else, and still be on it
+  const GRACE_MS = 150; // ms the popup stays as the pointer leaves its thumbnail, to cross to the next or come back
+  const FAST_PASS = 0.6; // px per ms: moving faster, the pointer is passing over images, not stopping at one
+  const SETTLE_SHARE = 0.6; // share of the wait that's enough once the pointer has stopped on the image
+  const LOAD_SHARE = 0.3; // share of the wait after which the image starts loading
 
   let enabled = false;
   let delay = DELAY; // the "Wait before showing" setting
@@ -40,7 +45,8 @@
   let shown = false;
   let gallery = null; // while the popup shows one of several images: { items: [{ el, thumb, thumbSize, urls }], index }
   let preloaded = []; // the gallery's images on either side of the one shown, loading in advance
-  let warm = null; // just after a popup closed as the pointer moved on: { until, size }, when it ends and the image's size
+  let warm = null; // just after the pointer left a popup's image: { until, size, from, side }, when it ends, the size
+  // of the image on the page, its middle, and the side of the pointer the popup was on
   let warmTimer = false; // whether the popup's timer is the short one of a warm hover, started afresh as the pointer moves
   let loadTimer = 0;
   let loadingFor = null; // the hovered image or video whose loading has started, before the wait is over or once it is
@@ -48,6 +54,9 @@
   let due = false; // whether the wait is over, so what arrives shows at once
   let steering = false; // whether ← → have moved the popup on to the page's other images, the mouse still since
   let pageStepping = false; // while ← → look for the page's next image
+  let settleTimer = 0; // the shorter wait, once the pointer has stopped on the image
+  let partTimer = 0; // while the pointer is off the popup's image, before the popup goes
+  let moves = []; // the pointer's last places, with when it was there: { x, y, t }, oldest first
 
   // ---- Finding the image under the pointer ----
 
@@ -481,7 +490,7 @@
   let keysOpen = false;
   let hostBox = null; // where the popup was last placed, which its transform doesn't change while it grows or turns
   let spinnerOnly = false; // whether the popup is only the spinner beside the pointer, before the first image
-  let leaving = null; // a gallery's image sliding out as the next slides in
+  let leaving = null; // the image before, sliding or fading out as the next comes in
   let current = null; // what the popup shows: the hovered image or video, or one of its gallery's
   let sizeTag = null; // the image's size, in the corner for a moment once the popup opens
   let sizeTagTimer = 0;
@@ -844,7 +853,7 @@
       { display: 'block', left: box.left + 'px', top: box.top + 'px', width: box.width + 'px', height: box.height + 'px' },
       true
     );
-    hostBox = { left: box.left, top: box.top, width: box.width, height: box.height };
+    hostBox = { left: box.left, top: box.top, width: box.width, height: box.height, side: box.side };
     // Shown afresh each time, it goes above whatever the page has put in the top layer since.
     try {
       if (!host.matches(':popover-open')) host.showPopover();
@@ -885,6 +894,9 @@
     const rect = el.getBoundingClientRect();
     return rect.width && rect.height ? rect : null;
   }
+
+  // The middle of `rect`, or null without one.
+  const middleOf = (rect) => rect && { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
 
   // Moves `el`, centered on the popup or under it, as little as needed to stay inside the window. Worked out from
   // where the popup was placed, since while it grows or turns, it isn't there yet.
@@ -955,8 +967,9 @@
 
   // Shows `media`, an image or video whose size is known, for `item` (the hovered image or video, or one of its
   // gallery's). Appearing, the popup grows out of the thumbnail; `slide`, 1 or -1, slides a gallery's next or
-  // previous image in from that side, the one shown going out the other.
-  function showMedia(item, media, box, slide = 0) {
+  // previous image in from that side, the one shown going out the other; `carry`, moving on to the next image
+  // like it, fades it in where the one shown fades out. Either way the popup changes shape to the new one.
+  function showMedia(item, media, box, slide = 0, carry = false) {
     clearTimeout(spinnerTimer);
     spinnerTimer = 0;
     if (!host) createHost();
@@ -985,7 +998,7 @@
       thumbImg.style.display = 'none';
     }
     if (video && item.thumb) media.poster = item.thumb;
-    const sliding = !!(MOTION && slide && full && full !== media && shown && before && !turnedBefore && !tallBefore && !tall);
+    const sliding = !!(MOTION && (slide || carry) && full && full !== media && shown && before && !turnedBefore && !tallBefore && !tall);
     if (full !== media) {
       if (sliding) slideOut(full, slide, before);
       else if (full) drop(full);
@@ -1019,8 +1032,8 @@
     showInfo();
   }
 
-  // A gallery's image going out towards the side away from `step`, at the size it was shown at in the popup's box
-  // `before`, centered in the popup as it changes to the new one.
+  // The image before going out towards the side away from `step`, or fading where it is for a `step` of 0, at the
+  // size it was shown at in the popup's box `before`, centered in the popup as it changes to the new one.
   function slideOut(old, step, before) {
     if (leaving) drop(leaving);
     leaving = old;
@@ -1049,7 +1062,7 @@
     setStyles(tallBar, { display: 'block', top: (-top / height) * 100 + '%', height: (boxHeight / height) * 100 + '%' });
   }
 
-  // `el` coming in from the side of `step`.
+  // `el` coming in from the side of `step`, or fading in where it is for a `step` of 0.
   function slideIn(el, step) {
     el.animate([{ transform: `translateX(${step * 30}%)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: MOTION, easing: EASE });
   }
@@ -1170,25 +1183,29 @@
     }
   }
 
-  function hide() {
-    clearTimeout(timer);
-    clearTimeout(spinnerTimer);
-    clearTimeout(loadTimer);
+  // Stops waiting to open a popup, and loading what it would show, leaving any popup open.
+  function stopWaiting() {
+    [timer, spinnerTimer, loadTimer, settleTimer, partTimer].forEach(clearTimeout);
     cancelAnimationFrame(sizeFrame);
-    timer = spinnerTimer = sizeFrame = loadTimer = 0;
+    timer = spinnerTimer = sizeFrame = loadTimer = settleTimer = partTimer = 0;
     warmTimer = false;
     loadingFor = null;
     arrived = null;
     due = false;
-    steering = false;
-    tall = null;
     // Releasing stops the download; the handlers below ignore an image or video that's no longer `loading`.
     const old = loading;
     loading = null;
     if (old && old !== full) release(old);
     preloaded.forEach(release);
     preloaded = [];
-    const thumbnail = hovered && hovered.el;
+  }
+
+  function hide() {
+    stopWaiting();
+    steering = false;
+    tall = null;
+    // It shrinks back into the thumbnail of what it shows, or the one hovered, for a gallery's image out of sight.
+    const thumbnail = rectOf(current && current.el) || rectOf(hovered && hovered.el);
     hovered = null;
     gallery = null;
     current = null;
@@ -1210,7 +1227,7 @@
     }
     if (fadeTimer) return;
     if (FADE && host.style.display !== 'none') {
-      const shrink = MOTION && !spinnerOnly && hostBox ? growTransform(rectOf(thumbnail), hostBox) : '';
+      const shrink = MOTION && !spinnerOnly && hostBox ? growTransform(thumbnail, hostBox) : '';
       host.style.setProperty('opacity', '0', 'important');
       if (shrink) host.style.setProperty('transform', shrink, 'important');
       fadeTimer = setTimeout(finishHiding, FADE);
@@ -1342,7 +1359,8 @@
       present(target);
       return;
     }
-    spinnerTimer = setTimeout(showSpinner, SPINNER_AFTER, true);
+    // On its own beside the pointer, or in the corner of the popup moving on to this image.
+    spinnerTimer = setTimeout(showSpinner, SPINNER_AFTER, !shown);
     load();
   }
 
@@ -1361,17 +1379,20 @@
   }
 
   // Opens the popup with what arrived for `target`, unless there's nothing to show, or nothing more than the page
-  // shows already.
+  // shows already, or changes the popup still open from the image before to it. Moving on from one image to the
+  // next like it, the popup opens on the side the pointer is moving away from, or else stays on its side.
   function present(target) {
     const media = arrived.media;
     arrived = null;
-    const box = media && boxFor(media, target, true);
+    const prefer = warmTimer && warm ? sideAway(warm.from, middleOf(rectOf(target.el)), warm.side) : null;
+    const box = media && boxFor(media, target, true, prefer);
     if (!box) {
       dismiss();
       return;
     }
+    const carry = shown && !!full && !fadeTimer;
     gallery = galleryOf(target.el);
-    showMedia(target, media, box);
+    showMedia(target, media, box, 0, carry);
     showSizeTag();
     preloadAround();
   }
@@ -1379,14 +1400,14 @@
   // Where the popup goes for `media`, shown for `item`, or null when it can't, or when `worth` asks that it show
   // more than the page does and it wouldn't. A tall image that would come out too narrow to read opens wider, to
   // be read by moving down the thumbnail (panTall): the box then carries `tall`, for showMedia.
-  function boxFor(media, item, worth) {
+  function boxFor(media, item, worth, prefer = null) {
     const natural = sizeOf(media);
     const shownSize = worth ? item.shownSize : null;
-    const whole = placePopup(natural, pointer, viewport(), shownSize, hintRoom());
+    const whole = placePopup(natural, pointer, viewport(), shownSize, hintRoom(), prefer);
     const readable = readableSize(natural, whole);
     const thumb = rectOf(hovered && hovered.el);
     if (readable && thumb && thumb.height >= TALL_THUMB) {
-      const box = placePopup(readable, pointer, viewport(), shownSize, hintRoom());
+      const box = placePopup(readable, pointer, viewport(), shownSize, hintRoom(), prefer);
       if (box && (!whole || box.width >= whole.width * 1.5)) return { ...box, tall: { natural, whole } };
     }
     return whole && (!worth || isWorthShowing(whole, item.shownSize)) ? whole : null;
@@ -1918,17 +1939,74 @@
     const el = found ? found.el : null;
     if (dismissed && el !== dismissed) dismissed = null;
     if (el && el === dismissed) return;
-    if (hovered && found && hovered.el === el && hovered.urls[0] === found.urls[0]) return;
+    if (hovered && found && hovered.el === el && hovered.urls[0] === found.urls[0]) {
+      clearTimeout(partTimer);
+      partTimer = 0;
+      return;
+    }
+    // Slipping just off the thumbnail, onto nothing else, is still being on it. Further off, the popup stays a
+    // moment (GRACE_MS), for the pointer to come back or reach the next image, which it then moves on to.
+    if (hovered && !found) {
+      if (isNear(rectOf(hovered.el), pointer, GRACE_PX)) {
+        clearTimeout(partTimer);
+        partTimer = 0;
+        return;
+      }
+      if (shown && !steering) {
+        if (!partTimer) partTimer = setTimeout(part, GRACE_MS);
+        return;
+      }
+    }
     // Moving on from a popup, the next image like it opens at once for a moment, once the pointer is still on it,
     // so a row of thumbnails can be looked through without waiting at each. Scrolling or closing it ends that.
-    if (shown && hovered && !steering) warm = { until: performance.now() + WARM_FOR, size: hovered.shownSize };
-    if (hovered || shown) hide();
+    if (shown && hovered && !steering) warm = warmFrom(hovered);
+    const quick = !!found && !!warm && performance.now() < warm.until && (!warm.size || !found.shownSize || similarSize(warm.size, found.shownSize));
+    // Straight from a popup's image to the next like it, the popup stays, showing what it shows until the next is
+    // ready, and then changes to it (present).
+    if (quick && shown && full && !steering && !spinnerOnly && !fadeTimer) stopWaiting();
+    else if (hovered || shown) hide();
     if (!found) return;
     hovered = found;
-    warmTimer = !!warm && performance.now() < warm.until && (!warm.size || !found.shownSize || similarSize(warm.size, found.shownSize));
-    timer = setTimeout(open, warmTimer ? WARM_DELAY : delay);
-    // The image starts loading halfway through the wait, so it's often there by the time the popup opens.
-    if (!warmTimer) loadTimer = setTimeout(load, delay / 2);
+    warmTimer = quick;
+    if (quick) {
+      timer = setTimeout(open, WARM_DELAY);
+      return;
+    }
+    // The wait goes by how the pointer moves (onMove): it's enough once the pointer has stopped for part of it.
+    // The image starts loading partway through, so it's often there by the time the popup opens.
+    timer = setTimeout(open, delay);
+    settleTimer = setTimeout(settle, delay * SETTLE_SHARE);
+    loadTimer = setTimeout(load, delay * LOAD_SHARE);
+  }
+
+  // What a warm hover goes by, as the pointer leaves `item`'s image with its popup open.
+  function warmFrom(item) {
+    return { until: performance.now() + WARM_FOR, size: item.shownSize, from: middleOf(rectOf(item.el)), side: hostBox && hostBox.side };
+  }
+
+  // The pointer has stayed off the popup's image: the popup goes, and the next image like it opens at once.
+  function part() {
+    partTimer = 0;
+    if (shown && hovered && !steering) warm = warmFrom(hovered);
+    hide();
+  }
+
+  // The pointer moved fast, passing over the image rather than stopping: the wait starts again, and so does the
+  // wait to start loading, unless it has.
+  function restartWait() {
+    clearTimeout(timer);
+    timer = setTimeout(open, delay);
+    if (loadingFor) return;
+    clearTimeout(loadTimer);
+    loadTimer = setTimeout(load, delay * LOAD_SHARE);
+  }
+
+  // The pointer has been still on the image for part of the wait, which is enough.
+  function settle() {
+    settleTimer = 0;
+    if (!timer || warmTimer || shown) return;
+    clearTimeout(timer);
+    open();
   }
 
   function onMove(event) {
@@ -1937,6 +2015,9 @@
     if (steering && event.clientX === pointer.x && event.clientY === pointer.y) return;
     steering = false;
     pointer = { x: event.clientX, y: event.clientY };
+    const now = performance.now();
+    moves.push({ x: pointer.x, y: pointer.y, t: now });
+    if (moves.length > 8) moves.shift();
     // At actual size, the mouse looks around the image instead.
     if (actualSize) {
       lookAround();
@@ -1948,9 +2029,14 @@
       return;
     }
     // A warm hover's short wait starts again while the pointer moves, so an image only passed over doesn't open.
-    if (warmTimer && timer && !shown) {
+    // The usual wait starts again when the pointer moves fast, and the shorter one once it stops (settle).
+    if (timer && warmTimer) {
       clearTimeout(timer);
       timer = setTimeout(open, WARM_DELAY);
+    } else if (timer) {
+      if (speedOf(moves, now) > FAST_PASS) restartWait();
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(settle, delay * SETTLE_SHARE);
     }
     if (tall && shown) panTall();
     if (enabled && !frame) frame = requestAnimationFrame(update);

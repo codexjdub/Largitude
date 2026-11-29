@@ -311,9 +311,11 @@ function colorAlpha(color) {
 // only the whole window shows it clearly bigger than the page does (`shown`, the size on the page, if any):
 // where the pointer happens to be shouldn't decide whether there's a popup. The popup lets the mouse through,
 // so the image under it still counts as hovered. `under` is room kept below the popup, for the line of keys
-// shown there; above the pointer, it goes between the popup and the pointer. Returns { side, left, top, width,
-// height } in CSS pixels, or null when there's no room at all.
-function placePopup(natural, pointer, view, shown, under = 0, gap = 16, margin = 8) {
+// shown there; above the pointer, it goes between the popup and the pointer. `prefer`, 'left' or 'right', is a
+// side to take when it shows the image nearly as large as the best one does (at 90% or more), such as the side
+// away from where the pointer is heading. Returns { side, left, top, width, height } in CSS pixels, or null when
+// there's no room at all.
+function placePopup(natural, pointer, view, shown, under = 0, prefer = null, gap = 16, margin = 8) {
   const fit = (w, h) => (w >= 1 && h >= 1 ? Math.min(1, w / natural.width, h / natural.height) : 0);
   const size = (scale) => ({
     width: Math.max(1, Math.floor(natural.width * scale)),
@@ -326,6 +328,8 @@ function placePopup(natural, pointer, view, shown, under = 0, gap = 16, margin =
     { side: 'above', scale: fit(view.width - 2 * margin, pointer.y - gap - margin - under) },
   ];
   let best = sides.reduce((a, b) => (b.scale > a.scale ? b : a));
+  const preferred = sides.find((side) => side.side === prefer);
+  if (preferred && preferred.scale >= best.scale * 0.9) best = preferred;
   const whole = fit(view.width - 2 * margin, view.height - 2 * margin - under);
   const cramped = whole > best.scale * 1.5;
   const onlyWholeShowsMore = !isWorthShowing(size(best.scale), shown) && isWorthShowing(size(whole), shown);
@@ -488,6 +492,36 @@ function similarSize(a, b, ratio = 2) {
   if (!sized(a) || !sized(b)) return false;
   const near = (x, y) => Math.max(x, y) <= Math.min(x, y) * ratio;
   return near(a.width, b.width) && near(a.height, b.height);
+}
+
+// The side of the pointer for the next popup, moving on from a thumbnail centered at `from` to one centered at
+// `to`: the side it's moving away from, so the popup doesn't cover the thumbnails it's heading for, when it moves
+// more across than up or down. Otherwise the side the last popup was on (`last`), so it stays put, or null.
+function sideAway(from, to, last) {
+  if (from && to) {
+    const across = to.x - from.x;
+    if (Math.abs(across) >= 8 && Math.abs(across) >= Math.abs(to.y - from.y)) return across > 0 ? 'left' : 'right';
+  }
+  return last === 'left' || last === 'right' ? last : null;
+}
+
+// Whether `point` is on `rect` or within `margin` px of its edges.
+function isNear(rect, point, margin) {
+  if (!rect || !point) return false;
+  return point.x >= rect.left - margin && point.x <= rect.right + margin && point.y >= rect.top - margin && point.y <= rect.bottom + margin;
+}
+
+// How fast the pointer is moving, in px per ms, from `moves`, its last places with when it was there ({ x, y, t },
+// oldest first), at `now`: the length of its path over the last `span` ms, or since the move before the latest
+// when that's the only one in them, so moving fast back and forth counts as fast. 0 with fewer than two.
+function speedOf(moves, now, span = 80) {
+  if (!moves || moves.length < 2) return 0;
+  let first = moves.findIndex((move) => move.t >= now - span);
+  if (first < 0 || first >= moves.length - 1) first = moves.length - 2;
+  let length = 0;
+  for (let i = first + 1; i < moves.length; i++) length += Math.hypot(moves[i].x - moves[i - 1].x, moves[i].y - moves[i - 1].y);
+  const time = moves[moves.length - 1].t - moves[first].t;
+  return time > 0 ? length / time : 0;
 }
 
 // A tall image, such as a long screenshot or a comic, fitted whole into the window comes out too narrow to read.

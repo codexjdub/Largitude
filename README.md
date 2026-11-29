@@ -8,7 +8,9 @@ A Firefox extension that shows images and videos full size when you rest the mou
 
 Rest the mouse on a thumbnail, a picture in a post, or a link to an image or video file. After a moment, the full-size version grows out of the thumbnail to open beside the pointer, fitted to the window, with a checkerboard showing through any transparent parts. The thumbnail shows, softened, until the full-size image has loaded, and for a moment a corner says how big the image is and how much bigger than the thumbnail. Move away and it shrinks back into the thumbnail.
 
-It starts loading the full-size image while you're still resting on the thumbnail, so it's often ready the moment the popup opens. Once one popup has opened, moving straight on to another image of about the same size opens that one almost at once, so you can run the mouse along a row of thumbnails.
+It goes by how you move the mouse. Moving quickly across an image is passing over it, so nothing opens; once the mouse stops on one, the popup opens a little sooner than the whole wait. It starts loading the full-size image while you're still resting on the thumbnail, so it's often ready the moment the popup opens. Slipping just off the edge of a thumbnail doesn't close it.
+
+Once one popup has opened, moving straight on to another image of about the same size changes the popup to that one almost at once, without closing it. It opens on the side away from where you're heading, so it doesn't cover the thumbnails ahead, and you can run the mouse along a row of thumbnails.
 
 A long, narrow image, such as a comic strip or a long screenshot, opens wide enough to read instead of shrunk to the window's height. Moving the mouse down the thumbnail moves down the image, and a bar at the side shows where you are.
 
@@ -59,7 +61,7 @@ To turn Largitude off on a site, click its button in the toolbar while you're on
 Largitude's settings are on its page in Firefox's **Add-ons and themes** (`about:addons`):
 
 - **Sites to leave alone**: one per line, such as `example.com` or a page's address copied from the address bar. Largitude does nothing there, subdomains included. The toolbar button adds sites here and takes them off.
-- **Wait before showing**: how long the mouse rests on an image before the popup opens. Short, Normal or Long.
+- **Wait before showing**: how long the mouse rests on an image before the popup opens. Short, Normal or Long. Once the mouse has stopped on the image, a little over half of it is enough.
 - **Show keys under the popup**: the line of keys under each popup. On at first. The settings page also lists every key.
 - **Reverse the mouse wheel in galleries**: scrolling down shows the previous image instead of the next.
 

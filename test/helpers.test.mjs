@@ -31,6 +31,9 @@ const {
   similarSize,
   readableSize,
   panOffset,
+  sideAway,
+  isNear,
+  speedOf,
   isPngData,
   hoverDelayOf,
   rebasedList,
@@ -292,6 +295,17 @@ test('placePopup picks the side with the most room', () => {
   assert.equal(wide.top, 116);
 });
 
+test('placePopup takes a preferred side that shows the image nearly as large, and no other', () => {
+  // A small image fits whole on either side: the left one, asked for, is taken over the right.
+  const left = placePopup({ width: 400, height: 300 }, { x: 640, y: 400 }, view, null, 0, 'left');
+  assert.equal(left.side, 'left');
+  assert.equal(left.left + left.width, 640 - 16);
+  // A large one near the left edge shows far smaller on the left: the right stays.
+  assert.equal(placePopup({ width: 1600, height: 1200 }, { x: 300, y: 400 }, view, null, 0, 'left').side, 'right');
+  // No preference: the right, as before.
+  assert.equal(placePopup({ width: 400, height: 300 }, { x: 640, y: 400 }, view).side, 'right');
+});
+
 test('placePopup keeps the shape and stays inside the window near its edges', () => {
   const pointer = { x: 50, y: 790 };
   const box = placePopup({ width: 1000, height: 1000 }, pointer, view);
@@ -540,4 +554,48 @@ test('a tall image moves up as the pointer moves down its thumbnail', () => {
   // All of it in view, or no thumbnail to go by.
   assert.equal(panOffset(natural, 60, 400, 250, rect), 0);
   assert.equal(panOffset(natural, 300, 400, 250, null), 0);
+});
+
+test('moving on along a row, the next popup goes on the side the pointer is moving away from', () => {
+  assert.equal(sideAway({ x: 100, y: 300 }, { x: 260, y: 305 }, 'right'), 'left');
+  assert.equal(sideAway({ x: 260, y: 300 }, { x: 100, y: 290 }, 'left'), 'right');
+  // Down a column, or barely moving, it stays where it was, if that was beside the pointer.
+  assert.equal(sideAway({ x: 100, y: 100 }, { x: 110, y: 260 }, 'right'), 'right');
+  assert.equal(sideAway({ x: 100, y: 100 }, { x: 104, y: 100 }, 'left'), 'left');
+  assert.equal(sideAway({ x: 100, y: 100 }, { x: 110, y: 260 }, 'below'), null);
+  assert.equal(sideAway(null, { x: 100, y: 100 }, null), null);
+});
+
+test('a point is near a box on it or within the margin past its edges', () => {
+  const rect = { left: 100, top: 100, right: 160, bottom: 400 };
+  assert.equal(isNear(rect, { x: 130, y: 200 }, 12), true);
+  assert.equal(isNear(rect, { x: 170, y: 200 }, 12), true);
+  assert.equal(isNear(rect, { x: 130, y: 410 }, 12), true);
+  assert.equal(isNear(rect, { x: 175, y: 200 }, 12), false);
+  assert.equal(isNear(null, { x: 130, y: 200 }, 12), false);
+});
+
+test("the pointer's speed comes from its last moves", () => {
+  const moves = [
+    { x: 0, y: 0, t: 0 },
+    { x: 10, y: 0, t: 16 },
+    { x: 40, y: 0, t: 32 },
+    { x: 100, y: 0, t: 48 },
+  ];
+  // Over the last 80 ms: 100 px in 48 ms.
+  assert.equal(speedOf(moves, 48).toFixed(2), (100 / 48).toFixed(2));
+  // Over the last 20 ms, only the latest is in them: from the one before, 60 px in 16 ms.
+  assert.equal(speedOf(moves, 48, 20), 60 / 16);
+  // A move after a long rest is slow.
+  assert.ok(speedOf([{ x: 0, y: 0, t: 0 }, { x: 30, y: 0, t: 1000 }], 1000) < 0.1);
+  // Back and forth, ending where it started, is still fast: 3 × 100 px in 48 ms.
+  const wobble = [
+    { x: 0, y: 0, t: 0 },
+    { x: 100, y: 0, t: 16 },
+    { x: 0, y: 0, t: 32 },
+    { x: 100, y: 0, t: 48 },
+  ];
+  assert.equal(speedOf(wobble, 48), 300 / 48);
+  assert.equal(speedOf([{ x: 0, y: 0, t: 0 }], 0), 0);
+  assert.equal(speedOf([], 0), 0);
 });
