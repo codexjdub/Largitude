@@ -1979,13 +1979,10 @@
   }
 
   // ← →: back or on a few seconds, in a video that isn't one of a gallery's, saying where it's got to. Near its
-  // start or end they go on to the previous or next image instead (arrowsMove).
+  // start or end, and in one whose length isn't known, they go on to the previous or next image instead
+  // (arrowsMove), so the length is known here.
   function seekBy(video, step) {
     const length = video.duration;
-    if (!(length > 0) || length === Infinity) {
-      note("This one can't skip");
-      return;
-    }
     video.currentTime = seekTime(video.currentTime, step, length);
     note(formatTime(video.currentTime) + ' / ' + formatTime(length));
   }
