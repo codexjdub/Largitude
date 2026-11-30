@@ -75,6 +75,69 @@ test("Reddit: a video's files, largest first, from its player", () => {
   assert.equal(videoIn(player({ 'packaged-media-json': JSON.stringify({ playbackMp4s: { permutations: odd } }) })), null);
 });
 
+test("Reddit: ← → go on through what the feed's posts show, one each, leaving out the rest of the page", () => {
+  const reddit = SITES.find((site) => site.name === 'Reddit');
+  const MEDIA = 'div[slot="post-media-container"]';
+  // A made-up page: nodes answering the few questions the rule asks of them.
+  const node = (localName, { classes = [], left = 0, inside = {}, around = [] } = {}) => ({
+    localName,
+    classList: { contains: (name) => classes.includes(name) },
+    closest: (selector) => (selector.split(', ').some((one) => around.includes(one) || classes.some((name) => one === '.' + name)) ? {} : null),
+    getBoundingClientRect: () => ({ left }),
+    getElementsByTagName: (tag) => inside[tag] || [],
+    querySelector: (selector) => selector.split(', ').map((one) => inside[one]).find(Boolean) || null,
+  });
+  // A picture post, its picture over a blurred copy of it; a video post playing, and one showing its poster; a
+  // gallery moved on to its second slide; a post with nothing to show.
+  const blurred = node('img', { classes: ['post-background-image-filter'] });
+  const picture = node('img');
+  const picturePost = node('div', { inside: { img: [blurred, picture] } });
+  const video = node('video');
+  const player = { ...node('shreddit-player'), media: [node('img'), video] };
+  const videoPost = node('div', { inside: { 'shreddit-player': player } });
+  const poster = node('img');
+  const waiting = { ...node('shreddit-player', { inside: { 'img[slot="poster"]': poster } }), media: [] };
+  const posterPost = node('div', { inside: { 'shreddit-player-2': waiting } });
+  const slide = (left) => node('li', { inside: { img: [node('img', { classes: ['post-background-image-filter'] }), node('img', { classes: ['media-lightbox-img'], left })] } });
+  const slides = [slide(-300), slide(100), slide(500)];
+  const carousel = node('gallery-carousel', { left: 100, inside: { li: slides } });
+  const galleryPost = node('div', { inside: { 'gallery-carousel': carousel } });
+  const emptyPost = node('div');
+  const boxes = [picturePost, videoPost, posterPost, galleryPost, emptyPost];
+  const avatar = node('img');
+  const boxOf = new Map([[picture, picturePost], [video, videoPost]]);
+  const page = {
+    closestAcross: (el, selector) => (selector === MEDIA ? boxOf.get(el) || null : null),
+    mediaInside: (el) => el.media,
+    queryAll: (selector) => (selector === 'shreddit-post ' + MEDIA ? boxes : []),
+  };
+  const shown = slides[1].getElementsByTagName('img')[1];
+  assert.deepEqual(reddit.pageImages(picture, page), [picture, video, poster, shown]);
+  // The post's own entry is what's hovered: the video in its player, here.
+  const other = node('video');
+  boxOf.set(other, videoPost);
+  assert.deepEqual(reddit.pageImages(other, page), [picture, other, poster, shown]);
+  assert.equal(reddit.pageImages(avatar, page), null);
+});
+
+test("Bluesky: ← → go on through the posts' images, leaving out profile pictures and link cards", () => {
+  const bluesky = SITES.find((site) => site.name === 'Bluesky');
+  const POST = '[data-testid^="feedItem-by-"], [data-testid^="postThreadItem-by-"]';
+  const node = ({ inPost = true, holder = 'button' } = {}) => ({
+    localName: 'img',
+    closest: (selector) => (selector === POST ? (inPost ? {} : null) : selector === 'a, button' ? { localName: holder } : null),
+  });
+  const photo1 = node();
+  const avatar = node({ holder: 'a' });
+  const card = node({ holder: 'a' });
+  const photo2 = node();
+  const elsewhere = node({ inPost: false });
+  const page = { queryAll: () => [photo1, avatar, card, photo2, elsewhere] };
+  assert.deepEqual(bluesky.pageImages(photo2, page), [photo1, photo2]);
+  assert.equal(bluesky.pageImages(avatar, page), null);
+  assert.equal(bluesky.pageImages(elsewhere, page), null);
+});
+
 test("X: ← → go on through the page's photos and GIFs, leaving out profile pictures and link cards", () => {
   const x = SITES.find((site) => site.name === 'X');
   // A made-up page: nodes with the links and posts they're in.

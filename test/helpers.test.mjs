@@ -49,6 +49,8 @@ const {
   formatTime,
   kindOfFile,
   seekTime,
+  videoArrowMoves,
+  nextAlong,
 } = context;
 // Objects made inside the context have its own Object prototype, which deepEqual tells apart.
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -522,6 +524,42 @@ test('seekTime stays between the start and just before the end', () => {
   assert.equal(seekTime(58, 5, 60), 59.75);
   assert.equal(seekTime(10, 5, NaN), 15);
   assert.equal(seekTime(10, 5, Infinity), 15);
+});
+
+test('in a video, ← → skip, and go to the next or previous image near its ends', () => {
+  // A minute long, skipping 5 seconds.
+  assert.equal(videoArrowMoves(10, 60, 1, 5, false), false);
+  assert.equal(videoArrowMoves(55, 60, 1, 5, false), false);
+  assert.equal(videoArrowMoves(55.5, 60, 1, 5, false), true);
+  assert.equal(videoArrowMoves(60, 60, 1, 5, false), true);
+  // Once it has played to its end, even if it has started again since, → goes on.
+  assert.equal(videoArrowMoves(1, 60, 1, 5, true), true);
+  assert.equal(videoArrowMoves(10, 60, -1, 5, false), false);
+  assert.equal(videoArrowMoves(5, 60, -1, 5, false), false);
+  assert.equal(videoArrowMoves(4.9, 60, -1, 5, true), true);
+  // A clip shorter than a skip: always.
+  assert.equal(videoArrowMoves(0, 3, 1, 5, false), true);
+  assert.equal(videoArrowMoves(2, 3, -1, 5, false), true);
+  // A live stream, or one whose length isn't known yet, can't skip.
+  assert.equal(videoArrowMoves(10, Infinity, 1, 5, false), true);
+  assert.equal(videoArrowMoves(10, NaN, -1, 5, false), true);
+});
+
+test('the next thumbnail along is the one about as far again the way the pointer came', () => {
+  const square = (left, top) => ({ left, top, width: 100, height: 100 });
+  const row = [square(0, 0), square(120, 0), square(240, 0), square(120, 120)];
+  // From the first to the second: the third.
+  assert.equal(nextAlong({ x: 50, y: 50 }, { x: 170, y: 50 }, row), 2);
+  // Back from the third to the second: the first.
+  assert.equal(nextAlong({ x: 290, y: 50 }, { x: 170, y: 50 }, row), 0);
+  // Down from the second: nothing below the one under it.
+  assert.equal(nextAlong({ x: 170, y: 50 }, { x: 170, y: 170 }, row), -1);
+  // A row of thumbnails of different widths: near enough.
+  assert.equal(nextAlong({ x: 50, y: 50 }, { x: 170, y: 50 }, [square(0, 0), square(120, 0), { left: 250, top: 0, width: 160, height: 100 }]), 2);
+  // Too far on, or not moving, or not there: none.
+  assert.equal(nextAlong({ x: 50, y: 50 }, { x: 170, y: 50 }, [square(400, 0)]), -1);
+  assert.equal(nextAlong({ x: 50, y: 50 }, { x: 50, y: 50 }, row), -1);
+  assert.equal(nextAlong({ x: 50, y: 50 }, { x: 170, y: 50 }, [null, square(240, 0)]), 1);
 });
 
 test('two images are alike in size when neither side is more than twice the other', () => {

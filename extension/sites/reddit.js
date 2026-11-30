@@ -21,6 +21,40 @@
     return urls;
   }
 
+  // A slide's picture, rather than the blurred copy of it that fills the space around it.
+  function slideImage(li) {
+    const images = li.getElementsByTagName('img');
+    let fallback = null;
+    for (let i = 0; i < images.length; i++) {
+      if (images[i].classList.contains('media-lightbox-img')) return images[i];
+      if (!fallback && !images[i].closest('.post-background-image-filter')) fallback = images[i];
+    }
+    return fallback;
+  }
+
+  // Where a post in the feed shows its picture, gallery or video.
+  const MEDIA = 'div[slot="post-media-container"]';
+
+  // What a post shows in `box`, its MEDIA: a video's player's own <video>, in its shadow root, or before it plays
+  // its poster; the slide of a gallery in view; or a picture, rather than a blurred copy of it, a copy hidden
+  // for Reddit's viewer, or a flair.
+  function mediaOf(box, page) {
+    const player = box.querySelector('shreddit-player, shreddit-player-2');
+    if (player) return page.mediaInside(player, 8).find((node) => node.localName === 'video') || player.querySelector('img[slot="poster"]');
+    const carousel = box.querySelector('gallery-carousel');
+    if (carousel) {
+      const left = carousel.getBoundingClientRect().left;
+      const slides = Array.prototype.map.call(carousel.getElementsByTagName('li'), slideImage).filter(Boolean);
+      const away = (img) => Math.abs(img.getBoundingClientRect().left - left);
+      return slides.reduce((best, img) => (!best || away(img) < away(best) ? img : best), null);
+    }
+    const images = box.getElementsByTagName('img');
+    for (let i = 0; i < images.length; i++) {
+      if (!images[i].closest('.post-background-image-filter, .lightboxed-content, .flair-image')) return images[i];
+    }
+    return null;
+  }
+
   addSite({
     name: 'Reddit',
     larger: [
@@ -31,16 +65,6 @@
 
     // A gallery: <gallery-carousel> holds every slide as an <li>, the ones not in view yet included.
     gallery(el, page) {
-      // A slide's picture, rather than the blurred copy of it that fills the space around it.
-      const slideImage = (li) => {
-        const images = li.getElementsByTagName('img');
-        let fallback = null;
-        for (let i = 0; i < images.length; i++) {
-          if (images[i].classList.contains('media-lightbox-img')) return images[i];
-          if (!fallback && !images[i].closest('.post-background-image-filter')) fallback = images[i];
-        }
-        return fallback;
-      };
       const carousel = page.closestAcross(el, 'gallery-carousel');
       if (!carousel) return null;
       const slides = [];
@@ -52,6 +76,18 @@
       const index = slides.findIndex((slide) => slide.li.contains(el));
       if (slides.length < 2 || index < 0) return null;
       return { images: slides.map((slide) => slide.img), index };
+    },
+
+    // The posts of the feed, one image or video each, in order, for ← → to go on through from one post to the
+    // next, and the feed to load more: what each post shows (mediaOf), or for the post `el` is in, `el`. Null
+    // for anything but what a post shows, as a profile picture or the image of a comment.
+    pageImages(el, page) {
+      const own = page.closestAcross(el, MEDIA);
+      if (!own) return null;
+      return page
+        .queryAll('shreddit-post ' + MEDIA)
+        .map((box) => (box === own ? el : mediaOf(box, page)))
+        .filter(Boolean);
     },
 
     // A video: <shreddit-player> (or <shreddit-player-2>) streams it, and lists files of it for sharing.

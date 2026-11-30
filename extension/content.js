@@ -1,9 +1,10 @@
 // Largitude in each frame: finds the image or video under the pointer and, once the pointer has rested on it,
-// shows it full size in a popup beside the pointer, videos muted and looping. When the image is one of a post's
-// several (a Reddit gallery, the photos of an X post), ← → and the mouse wheel move through them; S saves what
-// the popup shows, and for a video M turns the sound on or off and Space pauses. It runs in the content-script
-// world, out of the page's reach. The popup sits in the page's top layer, above everything the page shows, and
-// lets the mouse through.
+// shows it full size in a popup beside the pointer, videos muted, a silent one looping as a GIF does and one with
+// sound playing once. When the image is one of a post's several (a Reddit gallery, the photos of an X post), ← →
+// and the mouse wheel move through them, and ← → go on through the page's images; S saves what the popup shows,
+// and for a video M turns the sound on or off, Space pauses and ← → skip. It runs in the content-script world, out
+// of the page's reach. The popup sits in the page's top layer, above everything the page shows, and lets the mouse
+// through.
 // parseSrcset, fullSizeUrls, fileNameFor, placePopup and the other helpers come from helpers.js, and SITES from
 // the site rules in sites/, all loaded first.
 (() => {
@@ -26,6 +27,7 @@
   const TALL_THUMB = 60; // px: a thumbnail at least this tall moves a tall image along under the pointer
   const GRACE_PX = 12; // px past a thumbnail's edges the pointer may slip, onto nothing else, and still be on it
   const GRACE_MS = 150; // ms the popup stays as the pointer leaves its thumbnail, to cross to the next or come back
+  const NUDGE_PX = 12; // px the mouse may move, after ← → have moved the popup on, with the popup staying
   const FAST_PASS = 0.6; // px per ms: moving faster, the pointer is passing over images, not stopping at one
   const SETTLE_SHARE = 0.6; // share of the wait that's enough once the pointer has stopped on the image
   const LOAD_SHARE = 0.3; // share of the wait after which the image starts loading
@@ -54,6 +56,7 @@
   let due = false; // whether the wait is over, so what arrives shows at once
   let steering = false; // whether ← → have moved the popup on to the page's other images, the mouse still since
   let pageStepping = false; // while ← → look for the page's next image
+  let lastStep = 0; // the way ← → last moved, 1 or -1, until the pointer moves on to another image or the popup goes
   let settleTimer = 0; // the shorter wait, once the pointer has stopped on the image
   let partTimer = 0; // while the pointer is off the popup's image, before the popup goes
   let moves = []; // the pointer's last places, with when it was there: { x, y, t }, oldest first
@@ -343,7 +346,7 @@
   // ---- Galleries ----
 
   // What the site rules' gallery and pageImages functions may use to look around the page.
-  const page = { closestAcross, closestLink, queryAll: (selector) => Array.from(document.querySelectorAll(selector)) };
+  const page = { closestAcross, closestLink, mediaInside, queryAll: (selector) => Array.from(document.querySelectorAll(selector)) };
 
   // The images of the post `el` is in, when it has several: { items, index }, where items[index] is `el`'s. The
   // site rules know which elements make up a post.
@@ -358,9 +361,10 @@
   // ---- The page's images ----
 
   // ← → past a gallery's ends, or on an image in none, move on to the page's next or previous image of the same
-  // kind, scrolled into view. A site's rule lists them where it knows which they are (X: the photos and GIFs of
-  // its posts), and the page may then load more as it scrolls; elsewhere they're the page's images shown at about
-  // the same size as `el`. In page order: { els, listed }, `listed` when a site's rule gave them.
+  // kind, scrolled into view. A site's rule lists them where it knows which they are (the photos and GIFs of X's
+  // posts, what Reddit's posts show, Bluesky's posts' images), and the page may then load more as it scrolls;
+  // elsewhere they're the page's images shown at about the same size as `el`. In page order: { els, listed },
+  // `listed` when a site's rule gave them.
   function pageImages(el) {
     if (!el) return { els: [], listed: false };
     for (const site of SITES) {
@@ -379,10 +383,21 @@
     const order = step > 0 ? els : els.slice().reverse();
     for (const el of order) {
       if (el === ref || skip.has(el) || !el.isConnected) continue;
-      const following = !!(ref.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
-      if (following === step > 0 && allowed(imageOf(el))) return el;
+      if (follows(ref, el) === step > 0 && allowed(imageOf(el))) return el;
     }
     return null;
+  }
+
+  // Whether `el` comes after `ref` in the page. One in a shadow root, as a video in its player, is where the
+  // element holding that shadow root is, in the page.
+  function follows(ref, el) {
+    const outermost = (node) => {
+      for (let scope = node.getRootNode(); scope !== document && scope.host; scope = node.getRootNode()) node = scope.host;
+      return node;
+    };
+    const [a, b] = [outermost(ref), outermost(el)];
+    const [from, to] = a === b ? [ref, el] : [a, b];
+    return !!(from.compareDocumentPosition(to) & Node.DOCUMENT_POSITION_FOLLOWING);
   }
 
   const inView = (el) => {
@@ -419,14 +434,14 @@
       if (next && !inView(next)) next.scrollIntoView({ block: 'center', inline: 'nearest' });
       // A lazy image gets its address once in view.
       if (next) await frames(2);
-      const item = next && hovered === target ? allowed(imageOf(next)) : null;
-      if (!item) {
+      const entry = next && hovered === target ? entryOf(next, step) : null;
+      if (!entry) {
         clearTimeout(spinnerTimer);
         spinner.style.display = 'none';
         if (hovered === target) bump(step);
         return;
       }
-      const nextGallery = galleryOf(next);
+      const { item, gallery: nextGallery } = entry;
       hovered = item;
       clearTimeout(spinnerTimer);
       spinnerTimer = setTimeout(showSpinner, SPINNER_AFTER, false);
@@ -448,6 +463,38 @@
     } finally {
       pageStepping = false;
     }
+  }
+
+  // What ← → show on reaching `el`, one of the page's images, going `step` (1 or -1): { item, gallery }, the
+  // image, or when it's one of a post's several, the post's first going on, or its last coming back, with its
+  // gallery. Null when there's nothing to show.
+  function entryOf(el, step) {
+    const found = allowed(imageOf(el));
+    if (!found) return null;
+    const into = galleryOf(el);
+    if (!into) return { item: found, gallery: null };
+    into.index = step > 0 ? 0 : into.items.length - 1;
+    return { item: into.items[into.index], gallery: into };
+  }
+
+  // What ← → would show next past the gallery shown, or with none, going on from `ref` through the page's
+  // images, `step` being 1 or -1 (entryOf), without scrolling there. Null when there's nothing that way yet.
+  function pageEntry(ref, step) {
+    if (!ref || !ref.isConnected) return null;
+    const skip = new Set(gallery ? gallery.items.map((item) => item.el) : []);
+    const next = neighbor(pageImages(ref).els, ref, step, skip);
+    const entry = next && entryOf(next, step);
+    return entry ? entry.item : null;
+  }
+
+  // The image the pointer would reach next, moving on along a row of thumbnails the way it came to `el` from
+  // `from`, the middle of the one before: one of the page's images like it, about as far again that way.
+  function entryAlong(from, el) {
+    const to = middleOf(rectOf(el));
+    if (!to) return null;
+    const els = pageImages(el).els.filter((other) => other !== el && other.isConnected);
+    const index = nextAlong(from, to, els.map(rectOf));
+    return index < 0 ? null : allowed(imageOf(els[index]));
   }
 
   // Scrolls the page on by most of a window, for a site that adds images as it scrolls, and waits a moment for
@@ -921,7 +968,7 @@
     const copy = canCopyImages() ? [['C', 'copy']] : [];
     const next = gallery || pageImages(current && current.el).els.length > 1;
     const keys = isVideo(full)
-      ? [['M', 'sound'], ['Space', 'pause'], ['← →', arrowsMove() ? 'next' : 'skip'], ['S', 'save']]
+      ? [['M', 'sound'], ['Space', 'pause'], ['← →', arrowsSkip() ? 'skip' : 'next'], ['S', 'save']]
       : next
         ? [['← →', 'next'], ['S', 'save'], ...copy]
         : [['S', 'save'], ...copy, ['Z', 'actual size']];
@@ -936,9 +983,22 @@
     keepInWindow(hint);
   }
 
-  // Whether ← → move on to another image rather than back or on in the video shown: in a gallery, and among the
-  // page's images a site lists, as X's GIFs among its photos; for an image, always.
-  const arrowsMove = () => !isVideo(full) || !!gallery || pageImages(current && current.el).listed;
+  // Whether ← → (`arrow`, 1 or -1) move on to another image rather than back or on in the video shown: for an
+  // image, and in a gallery, always; in a video, within SEEK_STEP of its start or end, or on once it has played to
+  // its end (videoArrowMoves).
+  const arrowsMove = (arrow) =>
+    !isVideo(full) || !!gallery || videoArrowMoves(full.currentTime, full.duration, arrow, SEEK_STEP, playedToEnd(full));
+
+  // Whether `video` has played to its end: it stopped there, or a silent one, looping, has come round again.
+  function playedToEnd(video) {
+    if (video.ended) return true;
+    const ranges = video.played;
+    for (let i = 0; i < ranges.length; i++) if (ranges.end(i) >= video.duration - 0.5) return true;
+    return false;
+  }
+
+  // Whether ← → skip in the video shown rather than go to the next image: in one long enough to skip in.
+  const arrowsSkip = () => isVideo(full) && !gallery && full.duration > SEEK_STEP && full.duration < Infinity;
 
   // The room to keep under the popup for the line of keys.
   const hintRoom = () => (keysUnder ? HINT_ROOM : 0);
@@ -1203,6 +1263,7 @@
   function hide() {
     stopWaiting();
     steering = false;
+    lastStep = 0;
     tall = null;
     // It shrinks back into the thumbnail of what it shows, or the one hovered, for a gallery's image out of sight.
     const thumbnail = rectOf(current && current.el) || rectOf(hovered && hovered.el);
@@ -1332,14 +1393,17 @@
     poll();
   }
 
-  // Muted, so it may play on its own, and looping, as a GIF does. Its progress shows on the popup's bar, and whether
-  // it's muted or paused in its corner.
+  // Muted, so it may play on its own, and looping, as a GIF does, unless it has sound: a video with sound plays
+  // once, as a video player plays it, and stops at its end, where → goes on to the next image. Its progress shows
+  // on the popup's bar, and whether it's muted or paused in its corner.
   function makeVideo() {
     const video = make('video');
     video.muted = true;
     video.loop = true;
     video.playsInline = true;
     video.preload = 'auto';
+    // Firefox knows once it has the video's size and length.
+    video.addEventListener('loadedmetadata', () => video.mozHasAudio === true && (video.loop = false), { once: true });
     ['timeupdate', 'durationchange', 'emptied'].forEach((type) =>
       video.addEventListener(type, () => video === full && showProgress())
     );
@@ -1394,7 +1458,8 @@
     gallery = galleryOf(target.el);
     showMedia(target, media, box, 0, carry);
     showSizeTag();
-    preloadAround();
+    // Come along a row of thumbnails, the next one along loads too.
+    preloadAround(warmTimer && warm ? warm.from : null);
   }
 
   // Where the popup goes for `media`, shown for `item`, or null when it can't, or when `worth` asks that it show
@@ -1417,6 +1482,7 @@
   // (pageStep). The image shown stays until the next one's size is known.
   function go(step) {
     if (!shown) return;
+    lastStep = step;
     const from = gallery ? gallery.index : -1;
     const to = from + step;
     if (!gallery || to < 0 || to >= gallery.items.length) {
@@ -1459,13 +1525,17 @@
     counter.animate([{ transform: 'none' }, { transform: 'scale(1.2)' }, { transform: 'none' }], { duration: 280, easing: 'ease-out' });
   }
 
-  // The gallery's images on either side of the one shown. Videos aren't loaded in advance: they're large.
-  function preloadAround() {
+  // What may be shown next loads in advance, so the popup shows it sharp at once: the gallery's images on either
+  // side of the one shown; while ← → move through the page's images, the next one the way they're going, past the
+  // gallery's end; and moving along a row of thumbnails from the one whose middle is `from`, the next one along.
+  // Videos aren't loaded in advance: they're large.
+  function preloadAround(from = null) {
     preloaded.forEach(release);
     preloaded = [];
-    if (!gallery) return;
-    [gallery.index + 1, gallery.index - 1].forEach((index) => {
-      const item = gallery.items[index];
+    const items = gallery ? [gallery.items[gallery.index + 1], gallery.items[gallery.index - 1]] : [];
+    if (lastStep && current && (!gallery || !gallery.items[gallery.index + lastStep])) items.push(pageEntry(current.el, lastStep));
+    if (from && current) items.push(entryAlong(from, current.el));
+    items.forEach((item) => {
       if (!item || !item.urls.length || isVideoAddress(item, item.urls[0])) return;
       const img = make('img');
       img.src = item.urls[0];
@@ -1908,7 +1978,8 @@
     note(video.muted ? 'Sound off' : 'Sound on');
   }
 
-  // ← →: back or on a few seconds, in a video that isn't one of a gallery's, saying where it's got to.
+  // ← →: back or on a few seconds, in a video that isn't one of a gallery's, saying where it's got to. Near its
+  // start or end they go on to the previous or next image instead (arrowsMove).
   function seekBy(video, step) {
     const length = video.duration;
     if (!(length > 0) || length === Infinity) {
@@ -1967,6 +2038,7 @@
     else if (hovered || shown) hide();
     if (!found) return;
     hovered = found;
+    lastStep = 0;
     warmTimer = quick;
     if (quick) {
       timer = setTimeout(open, WARM_DELAY);
@@ -2011,8 +2083,9 @@
 
   function onMove(event) {
     // After ← → have moved on through the page's images, the pointer is over something else, which waits until
-    // the mouse moves: a page scrolling under a still pointer may send moves that go nowhere.
-    if (steering && event.clientX === pointer.x && event.clientY === pointer.y) return;
+    // the mouse moves away: a page scrolling under a still pointer may send moves that go nowhere, and a hand
+    // resting on the mouse may nudge it a little.
+    if (steering && Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) <= NUDGE_PX) return;
     steering = false;
     pointer = { x: event.clientX, y: event.clientY };
     const now = performance.now();
@@ -2081,8 +2154,9 @@
       if (!shown || event.altKey || event.ctrlKey || event.metaKey || isTyping()) return;
       const video = isVideo(full) ? full : null;
       const arrow = { ArrowRight: 1, ArrowLeft: -1 }[event.key] || 0;
-      // ← → move through a gallery and the page's images, and in a video on its own, back or on.
-      const step = arrow && arrowsMove() ? arrow : 0;
+      // ← → move through a gallery and the page's images, and in a video on its own, back or on, and on to the
+      // next or previous image near its ends.
+      const step = arrow && arrowsMove(arrow) ? arrow : 0;
       const seek = arrow && !step ? arrow * SEEK_STEP : 0;
       const actions = { s: save, o: openInTab, z: toggleActualSize, r: turn, f: flip, i: toggleInfo, '?': toggleKeys };
       // A video can't go on the clipboard, so C is left to the page there.

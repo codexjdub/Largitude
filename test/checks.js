@@ -772,7 +772,7 @@
   async function checkCarry() {
     const row = document.createElement('div');
     row.style.cssText = 'display: flex; justify-content: center; gap: 10px; padding: 24px 0';
-    const files = ['exact-200x150.svg?row=1', 'thumb-200x150.svg?row=2', 'exact-200x150.svg?row=3'];
+    const files = ['exact-200x150.svg?row=1', 'thumb-200x150.svg?row=2', `exact-200x150.svg?row=3&run=${Date.now()}`];
     row.innerHTML = files.map((file) => `<a href="images/${file}"><img src="images/thumb-200x150.svg" width="60" height="45" alt=""></a>`).join('');
     document.body.append(row);
     const [a, b] = row.querySelectorAll('img');
@@ -793,6 +793,9 @@
     });
     const closed = styles.some((style) => /opacity:\s*0\s*!/.test(style) || /display:\s*none/.test(style));
     report(!!first && quick && !closed, 'moving straight on to the next thumbnail like it, the popup stays and changes to it without the usual wait', `first ${!!first}, changed ${quick}, closed between ${closed}`);
+    const along = new URL('images/' + files[2], location.href).href;
+    const ahead = await until(() => performance.getEntriesByName(along).length > 0, 1000);
+    report(ahead, 'and the next thumbnail along that way starts loading before the pointer reaches it', 'it never loaded');
     const popup = popupIn(document);
     const reshaped = styles.some((style) => /transition:[^;]*left \d+ms/.test(style));
     report(reshaped && popup.open && popup.box.right <= target.x, 'it moves over as it changes, to the side the pointer is moving away from', `box ${JSON.stringify(popup.box)}, pointer at ${target.x}, moved over ${reshaped}`);
@@ -853,6 +856,91 @@
     await away(document);
   }
 
+  // The popup once it shows what `test` asks for, or null after a few seconds.
+  const showing = (test) =>
+    until(() => {
+      const popup = popupIn(document);
+      return popup.open && test(popup) ? popup : null;
+    }, 3000);
+
+  // On Reddit's feed, ← → go on from post to post: from a picture to a video, which they skip through, going
+  // back near its start and on near its end, then into a gallery at its first image, and on to the next post,
+  // which loads before they get there; coming back, into the gallery at its last. A nudge of the mouse after
+  // them leaves the popup open.
+  async function checkRedditFeed() {
+    const feed = document.getElementById('reddit-feed');
+    const posts = feed.querySelectorAll('shreddit-post');
+    const first = posts[0].querySelector('img:not(.post-background-image-filter)');
+    const last = posts[3].querySelector('img');
+    // The last picture at a new address, so it isn't in the cache from a run before.
+    const ahead = `mid-800x600.svg?feed=4&run=${Date.now()}`;
+    last.srcset = `images/${ahead} 800w`;
+    const step = async (key, test) => {
+      settled(document);
+      const reached = pressReaches(key);
+      return !reached && (await showing(test));
+    };
+    await away(document);
+    await wait(WARM_FOR + 100);
+    const point = await hover(document, first);
+    const picture = await showing((p) => p.src === 'full-1600x1200.svg?feed=1');
+    // The popup's video starts where the page's is: near its start, so it hasn't played to its end.
+    const pageVideo = posts[1].querySelector('shreddit-player').shadowRoot.querySelector('video');
+    pageVideo.currentTime = 2;
+    const video = await step('ArrowRight', (p) => p.src === 'clip-long.webm' && p.video && p.video.duration > 20);
+    report(!!picture && !!video, "on Reddit's feed, → goes on from a post's picture to the next post's video", `then ${popupIn(document).src || 'nothing'}`);
+    if (!video) return away(document);
+    const clip = video.video;
+    clip.currentTime = 6;
+    await until(() => !clip.seeking, 1000);
+    const skipped = !pressReaches('ArrowRight') && (await until(() => clip.currentTime >= 10.5, 1000));
+    const stayed = popupIn(document).video === clip;
+    report(/← → skip/.test(video.hint) && !!skipped && stayed, 'in the video, → skips 5 seconds', `keys "${video.hint}", at ${clip.currentTime.toFixed(1)} s, ${stayed ? 'still the video' : 'moved on'}`);
+    clip.currentTime = 1;
+    await until(() => !clip.seeking, 1000);
+    const back = await step('ArrowLeft', (p) => p.src === 'full-1600x1200.svg?feed=1');
+    const again = back && (await step('ArrowRight', (p) => p.src === 'clip-long.webm' && p.video));
+    report(!!back && !!again, 'near its start, ← goes back to the picture before', `then ${popupIn(document).src || 'nothing'}`);
+    if (!again) return away(document);
+    again.video.currentTime = again.video.duration - 2;
+    await until(() => !again.video.seeking, 1000);
+    const into = await step('ArrowRight', (p) => p.counter === '1 / 3' && p.src === 'gallery-1.svg?feed');
+    report(!!into, 'near its end, → goes on to the next post, a gallery, at its first image', `then ${popupIn(document).src || 'nothing'} ${popupIn(document).counter}`);
+    const end = into && (await step('ArrowRight', (p) => p.counter === '2 / 3')) && (await step('ArrowRight', (p) => p.counter === '3 / 3'));
+    const loaded = !!end && (await until(() => performance.getEntriesByName(new URL('images/' + ahead, location.href).href).length > 0, 1000));
+    const onto = end && (await step('ArrowRight', (p) => p.src === ahead && !p.counter));
+    report(loaded && !!onto, "at the gallery's last image, the next post's picture loads in advance, and → goes on to it", `loaded ${loaded}, then ${popupIn(document).src || 'nothing'}`);
+    if (!onto) return away(document);
+    // The pointer is where it was, over something else since the page scrolled: a nudge leaves the popup open.
+    moveTo(document, point.x + 6, point.y + 4);
+    await frame();
+    await wait(GRACE_MS + 200);
+    report(popupIn(document).src === ahead, 'after ← →, nudging the mouse a little leaves the popup open', `then ${popupIn(document).src || 'nothing'}`);
+    const end3 = await step('ArrowLeft', (p) => p.counter === '3 / 3' && p.src === 'gallery-3.svg?feed');
+    report(!!end3, 'coming back, ← goes into the gallery at its last image', `then ${popupIn(document).src || 'nothing'} ${popupIn(document).counter}`);
+    await away(document);
+  }
+
+  // On Bluesky's feed, ← → go on through the posts' images, a post of two as a gallery, past the profile pictures.
+  async function checkBlueskyFeed() {
+    const feed = document.getElementById('bluesky-feed');
+    const step = async (key, test) => {
+      settled(document);
+      const reached = pressReaches(key);
+      return !reached && (await showing(test));
+    };
+    await away(document);
+    await wait(WARM_FOR + 100);
+    await hover(document, feed.querySelector('button img'));
+    const first = await showing((p) => p.src === 'full-1600x1200.svg?bsky=1');
+    const pair = first && (await step('ArrowRight', (p) => p.counter === '1 / 2' && p.src === 'gallery-1.svg?bsky'));
+    const second = pair && (await step('ArrowRight', (p) => p.counter === '2 / 2'));
+    const third = second && (await step('ArrowRight', (p) => p.src === 'mid-800x600.svg?bsky=3' && !p.counter));
+    const back = third && (await step('ArrowLeft', (p) => p.counter === '2 / 2'));
+    report(!!back, "on Bluesky's feed, ← → go on through the posts' images, past the profile pictures", `then ${popupIn(document).src || 'nothing'} ${popupIn(document).counter}`);
+    await away(document);
+  }
+
   // A video's corner shows while its sound is off and while it's paused; M and Space change it.
   async function checkVideoState() {
     const card = [...document.querySelectorAll('.case')].find((c) => /^Link to a video file$/.test(c.querySelector('h2').textContent));
@@ -871,13 +959,15 @@
     pressReaches(' ');
     const paused = await until(() => icons() === 'paused', 1000);
     report(start === 'muted' && sound && paused, "a video's corner shows its sound off, then nothing once M turns it on, then paused after Space", `at first ${start}, then ${icons()}`);
-    // Paused at the start, → goes on, as far as just before the end of this short clip, and ← back to the start.
+    // This clip is shorter than a skip: ← → go on to the page's next image instead, and with none, it stays.
     const video = popupIn(document).video;
+    const hint = popupIn(document).hint;
     video.currentTime = 0;
-    const on = !pressReaches('ArrowRight') && (await until(() => video.currentTime > 0.5, 1000));
-    const where = popupIn(document).toast;
-    const back = !pressReaches('ArrowLeft') && (await until(() => video.currentTime === 0, 1000));
-    report(on && back && /^0:0\d \/ 0:0\d$/.test(where), '→ and ← move a video on and back, saying where it is, without reaching the page', `on ${on} (${where}), back ${back}`);
+    const kept = !pressReaches('ArrowRight') && !pressReaches('ArrowLeft');
+    await wait(300);
+    const after = popupIn(document);
+    const skipped = /^\d+:\d\d \/ \d+:\d\d$/.test(after.toast);
+    report(kept && after.video === video && !skipped && /← → next/.test(hint), "in a clip shorter than a skip, ← → don't skip, and don't reach the page", `keys "${hint}", ${after.video === video ? 'still the clip' : 'moved on'}, note "${after.toast}"`);
     await away(document);
   }
 
@@ -999,6 +1089,8 @@
     await checkCarry();
     await checkTall();
     await checkPageSteps();
+    await checkRedditFeed();
+    await checkBlueskyFeed();
     if (standalone) await checkMotion();
     await checkVideoState();
     await checkDots();

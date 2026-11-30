@@ -29,14 +29,14 @@ While it's open:
 | F | Flip the image or video left to right |
 | M | Turn a video's sound on or off |
 | Space | Pause or play a video |
-| ← → | Go back or on 5 seconds in a video, except in a gallery or among X's GIFs, where they go to the next image |
+| ← → | Go back or on 5 seconds in a video; near its start or end, or once it has ended, go to the previous or next image (in a gallery, always) |
 | I | Show details over the popup: the file's name, size in pixels, type, size and site, and a video's length |
 | ? | Show every key over the popup, and hide them again |
 | Escape, or a click | Close it |
 
 A line under the popup shows a few of the keys for what it shows, such as M and Space for a video. Once you know them, you can turn it off in the settings, and the popup gets that room too.
 
-← → go on past a gallery's ends, or from an image that isn't in one, to the next or previous image on the page: the next one of about the same size, scrolled into view if it's out of sight. On X, they go through the photos and GIFs of the posts in turn, and past the last one they load more.
+← → go on past a gallery's ends, or from an image that isn't in one, to the next or previous image on the page: the next one of about the same size, scrolled into view if it's out of sight. On X, Reddit and Bluesky, they go through the posts in turn, and past the last one they load more: X's photos and GIFs, Reddit's pictures, galleries and videos, and Bluesky's images. A post's gallery opens at its first image going on, and at its last coming back. The next image the way you're going loads in advance, as does the next thumbnail along a row you're moving across, so they show sharp at once. After ← →, a small nudge of the mouse leaves the popup open.
 
 The mouse wheel moves through a gallery the way it scrolls the page: scrolling down shows the next image. Past the last one, it scrolls the page again. The keys you press light up in the line under the popup, the next image slides in while the popup takes its shape, and when there's no image further on, the popup gives a little bump. S sends a small copy of the image flying to the top right of the window, where Firefox's Downloads button is.
 
@@ -50,7 +50,7 @@ If your system is set to reduce motion, the popup opens, closes, turns, changes 
 - **YouTube videos**: the video's largest still, for its thumbnails and for links to it, on other sites. On YouTube itself, thumbnails are left to YouTube's own preview.
 - **Links to an Imgur image** (`imgur.com/…`): the image itself.
 - **Galleries**: a Reddit gallery, an X post with several photos or a Bluesky post with several images opens as a gallery, with a counter and a dot for each image showing where you are.
-- **Videos**: links to video files, Imgur GIFVs, X GIFs, Giphy GIFs, small videos playing on a page, and Reddit's videos, with their sound. They play muted and looping, with a bar showing how far they've played and an icon in the corner while the sound is off or the video is paused; one playing on the page goes on from where it is.
+- **Videos**: links to video files, Imgur GIFVs, X GIFs, Giphy GIFs, small videos playing on a page, and Reddit's videos, with their sound. They play muted, a silent one looping like a GIF and one with sound once, stopping at its end, with a bar showing how far they've played and an icon in the corner while the sound is off or the video is paused; one playing on the page goes on from where it is.
 
 It stays out of the way: the mouse goes right through the popup, it leaves alone images already shown at full size and small icons, and scrolling closes it. Keys you type into a text box go to the text box.
 

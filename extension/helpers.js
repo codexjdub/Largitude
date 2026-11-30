@@ -485,6 +485,15 @@ function seekTime(time, step, length) {
   return length > 0 && length < Infinity ? Math.min(to, Math.max(0, length - 0.25)) : to;
 }
 
+// Whether ← → (`step`, 1 or -1) go on to the next or previous image rather than `span` seconds on or back in a
+// video at `time` of its `length`: on within `span` of its end, or once it has `ended` (played to its end, even
+// if it has started again since), and back within `span` of its start. Always, for one whose length isn't known,
+// such as a live stream, which can't skip.
+function videoArrowMoves(time, length, step, span, ended) {
+  if (!(length > 0) || length === Infinity) return true;
+  return step > 0 ? !!ended || length - time < span : time < span;
+}
+
 // Whether two images are shown at sizes alike enough to be the same kind of image, such as two photos in a feed
 // rather than a photo and a profile picture: neither width nor height more than `ratio` times the other's.
 function similarSize(a, b, ratio = 2) {
@@ -492,6 +501,27 @@ function similarSize(a, b, ratio = 2) {
   if (!sized(a) || !sized(b)) return false;
   const near = (x, y) => Math.max(x, y) <= Math.min(x, y) * ratio;
   return near(a.width, b.width) && near(a.height, b.height);
+}
+
+// Of `rects`, the one the pointer would reach next, going on the way it came from `from` to `to`, the middles of
+// the image before and the one it's on: the one whose middle is nearest to as far again that way, within half
+// that distance. Its index, or -1.
+function nextAlong(from, to, rects) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const ahead = { x: to.x + dx, y: to.y + dy };
+  let found = -1;
+  let nearest = Math.hypot(dx, dy) / 2;
+  if (!nearest) return -1;
+  rects.forEach((rect, index) => {
+    if (!rect) return;
+    const away = Math.hypot(rect.left + rect.width / 2 - ahead.x, rect.top + rect.height / 2 - ahead.y);
+    if (away <= nearest) {
+      found = index;
+      nearest = away;
+    }
+  });
+  return found;
 }
 
 // The side of the pointer for the next popup, moving on from a thumbnail centered at `from` to one centered at
