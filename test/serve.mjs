@@ -25,8 +25,11 @@ const isServed = (file) => /^(extension|test)[/\\]/.test(file) && !file.split(/[
 
 createServer(async (req, res) => {
   let path = '';
+  let query = new URLSearchParams();
   try {
-    path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^([/\\])+/, '');
+    const url = new URL(req.url, 'http://x');
+    query = url.searchParams;
+    path = normalize(decodeURIComponent(url.pathname)).replace(/^([/\\])+/, '');
   } catch (err) {
     res.writeHead(400, { 'content-type': 'text/plain' }).end('Bad request');
     return;
@@ -54,6 +57,13 @@ createServer(async (req, res) => {
       return;
     }
     res.writeHead(200, headers);
+    // ?first=20000&after=1500 sends the first 20,000 bytes, and the rest 1.5 seconds later, as a slow site would.
+    const first = Number(query.get('first'));
+    if (first > 0 && first < body.length) {
+      res.write(body.subarray(0, first));
+      setTimeout(() => res.end(body.subarray(first)), Number(query.get('after')) || 0);
+      return;
+    }
     res.end(body);
   } catch (err) {
     res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found');

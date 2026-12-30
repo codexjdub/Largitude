@@ -12,7 +12,7 @@ Rest the mouse on a thumbnail, a picture in a post, or a link to an image or vid
 
 ### Opening
 
-- **Grows out of the thumbnail** and shrinks back into it on closing. The thumbnail shows, softened, until the full-size image has loaded, so you never look at an empty box.
+- **Grows out of the thumbnail** and shrinks back into it on closing. The thumbnail fills the popup until the full-size image has loaded, so you never look at an empty box or a half-loaded image.
 - **Only when it's worth it**: the popup opens when it shows the image at least 20% bigger than the page does. Images already shown full size, and small icons and emoji, are left alone.
 - **Reads how you move**: moving quickly across an image is passing over it, so nothing opens; once the mouse stops on one, the popup opens a little sooner than the whole wait.
 - **Loads early**: the full-size image starts loading while you're still resting on the thumbnail, so it's often ready the moment the popup opens.

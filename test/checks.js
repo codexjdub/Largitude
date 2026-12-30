@@ -604,8 +604,6 @@
     const grew = still || growing.some((value) => /scale\(0\.\d+\)/.test(value));
     const checkered = /conic-gradient/.test(popupIn(document).stage.style.backgroundImage);
     report(fades && grew && checkered, 'the popup fades in, growing out of the thumbnail, with a checkerboard behind the image', `transition "${host.style.transition}", transforms ${growing.join(' → ')}, background "${popupIn(document).stage.style.backgroundImage.slice(0, 40)}"`);
-    const blurred = /blur/.test(popupIn(document).stage.firstElementChild.style.filter);
-    report(blurred, 'the thumbnail standing in for the full image is blurred, so the image seems to come into focus', `filter "${popupIn(document).stage.firstElementChild.style.filter}"`);
     let gone = false;
     const shrinking = await transformsDuring(async () => {
       moveTo(document, 2, 2);
@@ -613,6 +611,55 @@
     });
     const shrank = still || shrinking.some((value) => /scale\(0\.\d+\)/.test(value));
     report(!popupIn(document).open && gone && shrank, 'moving off, it fades out, shrinking back into the thumbnail, and goes', `display ${host.style.display}, transforms ${shrinking.join(' → ')}`);
+  }
+
+  // A progressive JPEG, which arrives as a coarse version of itself first, from a server slow to send the rest: the
+  // thumbnail shows, sharp, until all of it has come, and the image then takes over. Moved on from before that, the
+  // thumbnail is what goes out.
+  async function checkStandIn() {
+    const box = document.createElement('div');
+    const slow = (after) => new URL(`images/progressive-1600x1200.jpg?first=20000&after=${after}&run=${Date.now()}`, location.href).href;
+    const thumbnail = '<img src="images/thumb-200x150.svg" width="200" height="150" alt="">';
+    box.innerHTML = `<a href="${slow(2000)}">${thumbnail}</a> <a href="${slow(20000)}">${thumbnail}</a> <a href="images/full-1600x1200.svg">${thumbnail}</a>`;
+    document.body.append(box);
+    const [first, second] = box.querySelectorAll('img');
+    const seen = () => {
+      const { stage, full } = popupIn(document);
+      const thumb = stage && stage.firstElementChild;
+      const isSeen = (el) => !!el && el.style.display !== 'none' && el.style.visibility !== 'hidden';
+      return { thumb: isSeen(thumb) && /thumb-200x150\.svg$/.test(thumb.src), filter: thumb ? thumb.style.filter : '', full: isSeen(full), loaded: !!full && full.complete };
+    };
+    try {
+      await away(document);
+      await wait(WARM_FOR + 100);
+      await hover(document, first);
+      await until(() => popupIn(document).open && popupIn(document).full, 3000);
+      let now = seen();
+      report(now.thumb && !now.filter && !now.full && !now.loaded, 'while the full image loads, the thumbnail shows, sharp, and not the coarse start of the image', JSON.stringify(now));
+      await until(() => seen().full, 4000);
+      settled(document);
+      await until(() => !seen().thumb, 1000);
+      now = seen();
+      report(now.full && now.loaded && !now.thumb, 'once it has loaded, the full image takes over from the thumbnail', JSON.stringify(now));
+      await away(document);
+      await wait(WARM_FOR + 100);
+      await hover(document, second);
+      await until(() => popupIn(document).open && popupIn(document).full, 3000);
+      settled(document);
+      now = seen();
+      pressReaches('ArrowRight');
+      await until(() => popupIn(document).src === 'full-1600x1200.svg', 3000);
+      // In the popup's box, the thumbnail comes first and the full image last, with what's going out between them.
+      const images = () => [...popupIn(document).stage.children].filter((el) => el.localName === 'img');
+      const out = images().slice(1, -1).map((el) => el.src.split('/').pop());
+      settled(document);
+      const gone = await until(() => images().length === 2, 2000);
+      const after = popupIn(document).src;
+      report(now.thumb && after === 'full-1600x1200.svg' && seen().full && (still || out.join() === 'thumb-200x150.svg') && gone, 'moved on from before it has loaded, its thumbnail goes out in its place', `${JSON.stringify(now)}, then ${after}, going out: ${out.join(', ') || 'nothing'}, ${images().length} images left`);
+    } finally {
+      await away(document);
+      box.remove();
+    }
   }
 
   // Once it opens, the image's size shows in the corner for a moment; I shows details over the popup, and ? and I
@@ -1082,6 +1129,7 @@
     if (standalone) await checkCopyWithoutClipboard();
     await checkLateError();
     await checkLook();
+    await checkStandIn();
     await checkSizeAndInfo();
     await checkWarm();
     await checkLoadAhead();

@@ -612,11 +612,7 @@
     const shadow = host.attachShadow({ mode: 'open' });
     stage = make('div');
     setStyles(stage, { ...FILL, overflow: 'hidden', 'border-radius': '4px', ...CHECKERBOARD });
-    // The thumbnail, standing in while the full image arrives over it, blurred, so the full image seems to come
-    // into focus; a little larger than the popup, so the blur's soft edges are out of sight.
-    thumbImg = make('img');
-    thumbImg.alt = '';
-    setStyles(thumbImg, { ...FILL, filter: 'blur(8px)', transform: 'scale(1.06)' });
+    thumbImg = makeThumb();
     // A ring on a dark disc, so it shows on light images too.
     spinner = make('div');
     setStyles(spinner, {
@@ -1025,6 +1021,38 @@
     });
   }
 
+  // The thumbnail that stands in for the full image, filling the popup, until that has loaded. If it can't be shown
+  // after all, the image shows as it arrives.
+  function makeThumb() {
+    const thumb = make('img');
+    thumb.alt = '';
+    setStyles(thumb, { ...FILL, 'object-fit': 'cover', display: 'none' });
+    thumb.addEventListener('error', () => thumb === thumbImg && endStandIn());
+    return thumb;
+  }
+
+  // `media`, loaded, takes over from the thumbnail standing in for it, once all of it can be drawn: it fades in
+  // over the thumbnail, which then goes, so it doesn't show through the image's transparent parts.
+  async function takeOver(media) {
+    try {
+      await media.decode();
+    } catch (err) {
+      // Shown as far as it can be.
+    }
+    if (media !== full || !isStoodInFor(media)) return;
+    media.style.visibility = '';
+    const fade = media.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE, easing: 'ease-out' });
+    fade.onfinish = () => media === full && (thumbImg.style.display = 'none');
+  }
+
+  const isStoodInFor = (media) => media.style.visibility === 'hidden';
+
+  // The thumbnail goes at once, and the image shows, loaded or not: Z, R and F move only the image.
+  function endStandIn() {
+    thumbImg.style.display = 'none';
+    if (full) full.style.visibility = '';
+  }
+
   // Shows `media`, an image or video whose size is known, for `item` (the hovered image or video, or one of its
   // gallery's). Appearing, the popup grows out of the thumbnail; `slide`, 1 or -1, slides a gallery's next or
   // previous image in from that side, the one shown going out the other; `carry`, moving on to the next image
@@ -1045,23 +1073,34 @@
     spinnerOnly = false;
     current = item;
     spinner.style.display = 'none';
-    // The thumbnail, already loaded, stands in while the full image arrives over it, if it's the same shape, and
-    // goes once the image has arrived, so it doesn't show through its transparent parts. A video shows it as its
-    // poster until the first frame, which keeps the thumbnail's own shape.
+    // The image or video shown before, which goes. An image still loading is seen as its thumbnail, so that goes in
+    // its place.
+    let old = full !== media ? full : null;
+    if (old && isStoodInFor(old)) {
+      drop(old);
+      old = thumbImg;
+      thumbImg = makeThumb();
+      stage.prepend(thumbImg);
+    }
+    // The thumbnail, already loaded, stands in until the full image has loaded, if it's the same shape. The image
+    // stays out of sight meanwhile: a progressive JPEG, as all of X's photos are, arrives as a coarse version of
+    // itself first, which would cover the sharper thumbnail. A video shows the thumbnail as its poster until the
+    // first frame, which keeps the thumbnail's own shape.
     const video = isVideo(media);
     if (!video && !tall && !media.complete && item.thumb && item.thumb !== media.src && item.thumbSize && sameShape(item.thumbSize, sizeOf(media))) {
       thumbImg.src = item.thumb;
       thumbImg.style.display = 'block';
-      media.addEventListener('load', () => media === full && (thumbImg.style.display = 'none'), { once: true });
+      media.style.visibility = 'hidden';
+      media.addEventListener('load', () => takeOver(media), { once: true });
     } else {
       thumbImg.removeAttribute('src');
       thumbImg.style.display = 'none';
     }
     if (video && item.thumb) media.poster = item.thumb;
-    const sliding = !!(MOTION && (slide || carry) && full && full !== media && shown && before && !turnedBefore && !tallBefore && !tall);
+    const sliding = !!(MOTION && (slide || carry) && old && shown && before && !turnedBefore && !tallBefore && !tall);
     if (full !== media) {
-      if (sliding) slideOut(full, slide, before);
-      else if (full) drop(full);
+      if (sliding) slideOut(old, slide, before);
+      else if (old) drop(old);
       full = media;
       stage.insertBefore(media, spinner);
     }
@@ -1365,8 +1404,8 @@
       sized = true;
       done(media);
     };
-    // On to the next address. Once shown, the image or video stays if the rest of it doesn't come (a video's
-    // connection lost partway, say), with a note.
+    // On to the next address. Once shown, the image or video, or the thumbnail standing in for it, stays if the
+    // rest of it doesn't come (a video's connection lost partway, say), with a note.
     const next = () => {
       if (loading !== media) return;
       if (sized) note("Couldn't load the rest of it");
@@ -1567,7 +1606,7 @@
       return;
     }
     actualSize = { left: box.left, top: box.top, width: box.width, height: box.height };
-    thumbImg.style.display = 'none';
+    endStandIn();
     hint.style.display = 'none';
     tallBar.style.display = 'none';
     const view = viewport();
@@ -1605,7 +1644,7 @@
     turns = (turns + 1) % 4;
     const box = turnInPlace(uprightBox, turns, viewport(), hintRoom());
     // The thumbnail standing in for the full image doesn't turn with it.
-    thumbImg.style.display = 'none';
+    endStandIn();
     if (actualSize) {
       actualSize = box;
       lookAround();
@@ -1626,7 +1665,7 @@
     flipped = !flipped;
     turns = turnsOnceFlipped(turns);
     // The thumbnail standing in for the full image doesn't flip with it.
-    thumbImg.style.display = 'none';
+    endStandIn();
     if (actualSize) {
       lookAround();
       return;
