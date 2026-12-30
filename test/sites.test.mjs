@@ -164,18 +164,23 @@ test("X: ← → go on through the page's photos and GIFs, leaving out profile p
 });
 
 test('X: photos, profile pictures and banners at their original size', () => {
+  // The original is there only in the format it was uploaded in; 4096x4096, in every format, comes after it.
   const original = (url) => plain(fullSizeUrls(url));
   assert.deepEqual(original('https://pbs.twimg.com/media/GaBcDeF?format=jpg&name=small'), [
     'https://pbs.twimg.com/media/GaBcDeF?format=jpg&name=orig',
+    'https://pbs.twimg.com/media/GaBcDeF?format=jpg&name=4096x4096',
   ]);
   assert.deepEqual(original('https://pbs.twimg.com/media/GaBcDeF?format=webp&name=900x900'), [
     'https://pbs.twimg.com/media/GaBcDeF?format=webp&name=orig',
+    'https://pbs.twimg.com/media/GaBcDeF?format=webp&name=4096x4096',
   ]);
   assert.deepEqual(original('https://pbs.twimg.com/media/GaBcDeF.jpg:large'), [
     'https://pbs.twimg.com/media/GaBcDeF?format=jpg&name=orig',
+    'https://pbs.twimg.com/media/GaBcDeF?format=jpg&name=4096x4096',
   ]);
   assert.deepEqual(original('https://pbs.twimg.com/ext_tw_video_thumb/123/pu/img/AbC.jpg?name=small'), [
     'https://pbs.twimg.com/ext_tw_video_thumb/123/pu/img/AbC?format=jpg&name=orig',
+    'https://pbs.twimg.com/ext_tw_video_thumb/123/pu/img/AbC?format=jpg&name=4096x4096',
   ]);
   assert.deepEqual(original('https://pbs.twimg.com/media/GaBcDeF?format=jpg&name=orig'), []);
   assert.deepEqual(original('https://pbs.twimg.com/profile_images/1234/Ab_cD_normal.jpg'), [
@@ -195,14 +200,17 @@ test("X: a GIF's still leads to its video, then to the still at its largest", ()
   assert.deepEqual(larger('https://pbs.twimg.com/tweet_video_thumb/GaB-cD_eF.jpg'), [
     'https://video.twimg.com/tweet_video/GaB-cD_eF.mp4',
     'https://pbs.twimg.com/tweet_video_thumb/GaB-cD_eF?format=jpg&name=orig',
+    'https://pbs.twimg.com/tweet_video_thumb/GaB-cD_eF?format=jpg&name=4096x4096',
   ]);
   assert.deepEqual(larger('https://pbs.twimg.com/tweet_video_thumb/GaBcDeF?format=jpg&name=small'), [
     'https://video.twimg.com/tweet_video/GaBcDeF.mp4',
     'https://pbs.twimg.com/tweet_video_thumb/GaBcDeF?format=jpg&name=orig',
+    'https://pbs.twimg.com/tweet_video_thumb/GaBcDeF?format=jpg&name=4096x4096',
   ]);
   // A real video's still has no video at an address of its own.
   assert.deepEqual(larger('https://pbs.twimg.com/ext_tw_video_thumb/123/pu/img/AbC.jpg'), [
     'https://pbs.twimg.com/ext_tw_video_thumb/123/pu/img/AbC?format=jpg&name=orig',
+    'https://pbs.twimg.com/ext_tw_video_thumb/123/pu/img/AbC?format=jpg&name=4096x4096',
   ]);
 });
 

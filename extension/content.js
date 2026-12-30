@@ -31,6 +31,7 @@
   const FAST_PASS = 0.6; // px per ms: moving faster, the pointer is passing over images, not stopping at one
   const SETTLE_SHARE = 0.6; // share of the wait that's enough once the pointer has stopped on the image
   const LOAD_SHARE = 0.3; // share of the wait after which the image starts loading
+  const LOADING_AFTER = 500; // ms what the popup shows may go on loading before a corner says so
 
   let enabled = false;
   let delay = DELAY; // the "Wait before showing" setting
@@ -539,8 +540,10 @@
   let spinnerOnly = false; // whether the popup is only the spinner beside the pointer, before the first image
   let leaving = null; // the image before, sliding or fading out as the next comes in
   let current = null; // what the popup shows: the hovered image or video, or one of its gallery's
-  let sizeTag = null; // the image's size, in the corner for a moment once the popup opens
+  let sizeTag = null; // in the corner, that the image is still loading, and its size for a moment once it has
   let sizeTagTimer = 0;
+  let sizeDue = false; // whether the corner gives the size once what's shown has loaded
+  let loadingTimer = 0;
   let infoPanel = null; // I's details about the image or video shown, over the popup
   let infoOpen = false;
   let hintTimer = 0;
@@ -570,6 +573,8 @@
   const MOTION = STILL ? 0 : 200;
   const EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
   const TRANSITION = `opacity ${FADE}ms ease-out, transform ${MOTION}ms ${EASE}`;
+  // A thin light line around the popup and the line of keys, whose dark shadows don't show on a dark page.
+  const EDGE = '0 0 0 1px rgba(255, 255, 255, 0.2)';
   const HINT_GAP = 6; // px between the popup and the line of keys under it
   const SEEK_STEP = 5; // seconds ← → move a video back or on
   // Behind an image, a checkerboard of two middle grays, so a transparent image shows, its dark parts and its
@@ -601,7 +606,7 @@
         'pointer-events': 'none',
         'border-radius': '4px',
         background: '#1c1c1e',
-        'box-shadow': '0 0 0 1px rgba(0, 0, 0, 0.25), 0 12px 40px rgba(0, 0, 0, 0.45)',
+        'box-shadow': `${EDGE}, 0 0 0 2px rgba(0, 0, 0, 0.25), 0 12px 40px rgba(0, 0, 0, 0.45)`,
         opacity: '0',
         transform: 'none',
         'transform-origin': '50% 50%',
@@ -626,11 +631,7 @@
       background: 'rgba(0, 0, 0, 0.45)',
       'box-shadow': '0 0 0 6px rgba(0, 0, 0, 0.45)',
     });
-    try {
-      spinner.animate([{ transform: 'rotate(0turn)' }, { transform: 'rotate(1turn)' }], { duration: 800, iterations: Infinity });
-    } catch (err) {
-      // A still ring then.
-    }
+    spin(spinner);
     // Where in a gallery the image is: "2 / 5".
     counter = make('div');
     setStyles(counter, {
@@ -707,7 +708,8 @@
       background: 'rgba(0, 0, 0, 0.35)',
       display: 'none',
     });
-    // The image's size, and how much bigger than the thumbnail, for a moment once the popup opens.
+    // The image's size, and how much bigger than the thumbnail, for a moment once the popup opens; before that, if
+    // it's taking a while, that it's loading, with a small ring turning.
     sizeTag = make('div');
     setStyles(sizeTag, {
       position: 'absolute',
@@ -721,9 +723,23 @@
       font: `600 12px/18px ${FONT}`,
       'font-variant-numeric': 'tabular-nums',
       'white-space': 'nowrap',
+      'align-items': 'center',
+      gap: '7px',
       transition: `opacity ${FADE * 2}ms ease-out`,
       display: 'none',
     });
+    const ring = make('i');
+    setStyles(ring, {
+      width: '10px',
+      height: '10px',
+      'box-sizing': 'border-box',
+      border: '2px solid rgba(255, 255, 255, 0.3)',
+      'border-top-color': '#fff',
+      'border-radius': '50%',
+      display: 'none',
+    });
+    spin(ring);
+    sizeTag.append(ring, make('span'));
     // For a tall image shown wide, which part of it is in view: a thin bar along the right edge.
     tallBar = make('div');
     setStyles(tallBar, {
@@ -748,6 +764,7 @@
       padding: '4px 12px',
       'border-radius': '13px',
       background: 'rgba(0, 0, 0, 0.75)',
+      'box-shadow': EDGE,
       color: 'rgba(255, 255, 255, 0.9)',
       font: `12px/18px ${FONT}`,
       'white-space': 'nowrap',
@@ -803,6 +820,14 @@
     infoPanel = make('div');
     setStyles(infoPanel, { ...PANEL, gap: '4px 14px' });
     shadow.append(stage, hint, keysPanel, infoPanel);
+  }
+
+  function spin(ring) {
+    try {
+      ring.animate([{ transform: 'rotate(0turn)' }, { transform: 'rotate(1turn)' }], { duration: 800, iterations: Infinity });
+    } catch (err) {
+      // A still ring then.
+    }
   }
 
   // A 16 × 16 icon, drawn in white: each of `shapes` is a path filled, or with `stroke`, drawn as a line.
@@ -1004,6 +1029,8 @@
   function showSpinner(alone) {
     spinnerTimer = 0;
     if (!host) createHost();
+    // It takes the corner's place.
+    hideTag();
     const inset = alone ? '6px' : '12px';
     setStyles(spinner, { display: 'block', left: inset, top: inset });
     if (!alone) return;
@@ -1039,13 +1066,22 @@
     } catch (err) {
       // Shown as far as it can be.
     }
-    if (media !== full || !isStoodInFor(media)) return;
+    if (media !== full) return;
+    doneLoading(media);
+    if (!isStoodInFor(media)) return;
     media.style.visibility = '';
     const fade = media.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE, easing: 'ease-out' });
     fade.onfinish = () => media === full && (thumbImg.style.display = 'none');
   }
 
   const isStoodInFor = (media) => media.style.visibility === 'hidden';
+
+  // Whether `item`'s thumbnail can stand in for `image`: another file, of the same shape, and more than the few
+  // pixels some pages show in an image's place until they load it.
+  function canStandIn(item, image) {
+    const size = item.thumbSize;
+    return !!item.thumb && item.thumb !== image.src && !!size && Math.min(size.width, size.height) >= MIN_SIZE && sameShape(size, sizeOf(image));
+  }
 
   // The thumbnail goes at once, and the image shows, loaded or not: Z, R and F move only the image.
   function endStandIn() {
@@ -1087,11 +1123,11 @@
     // itself first, which would cover the sharper thumbnail. A video shows the thumbnail as its poster until the
     // first frame, which keeps the thumbnail's own shape.
     const video = isVideo(media);
-    if (!video && !tall && !media.complete && item.thumb && item.thumb !== media.src && item.thumbSize && sameShape(item.thumbSize, sizeOf(media))) {
+    if (!video && !media.complete) media.addEventListener('load', () => takeOver(media), { once: true });
+    if (!video && !media.complete && canStandIn(item, media)) {
       thumbImg.src = item.thumb;
-      thumbImg.style.display = 'block';
+      setStyles(thumbImg, { ...FILL, 'object-fit': 'cover' });
       media.style.visibility = 'hidden';
-      media.addEventListener('load', () => takeOver(media), { once: true });
     } else {
       thumbImg.removeAttribute('src');
       thumbImg.style.display = 'none';
@@ -1127,7 +1163,9 @@
     showProgress();
     if (video) play(media, item);
     showVideoState();
-    sizeTag.style.display = 'none';
+    hideTag();
+    sizeDue = false;
+    if (!isLoaded(media)) watchLoading(media);
     showInfo();
   }
 
@@ -1157,7 +1195,10 @@
     const { width, height: boxHeight } = hostBox;
     const height = Math.round((tall.natural.height * width) / tall.natural.width);
     const top = steering ? 0 : panOffset(tall.natural, width, boxHeight, pointer.y, rectOf(hovered && hovered.el));
-    setStyles(full, { left: '0', top: top + 'px', width: width + 'px', height: height + 'px', transform: viewTransform(0, flipped) });
+    // The thumbnail standing in for it too.
+    [full, thumbImg].forEach((el) =>
+      setStyles(el, { left: '0', top: top + 'px', width: width + 'px', height: height + 'px', transform: viewTransform(0, flipped) })
+    );
     setStyles(tallBar, { display: 'block', top: (-top / height) * 100 + '%', height: (boxHeight / height) * 100 + '%' });
   }
 
@@ -1173,19 +1214,73 @@
     release(media);
   }
 
-  // The image's size, and how much bigger than its thumbnail, in the corner for a moment, beside a video's icons.
+  // ---- The corner: loading, and the size ----
+
+  // Whether all of an image has come, or of a video enough to play on.
+  const isLoaded = (media) => (isVideo(media) ? media.readyState > 2 : media.complete);
+
+  // `media`, shown, is loading, or a video has run out of what has loaded: once that has taken a while, the corner
+  // says so, until it has loaded (doneLoading).
+  function watchLoading(media) {
+    clearTimeout(loadingTimer);
+    loadingTimer = setTimeout(() => {
+      if (media !== full || isLoaded(media) || media.ended) return;
+      const { width, height } = sizeOf(media);
+      // An image's size then takes the place of this; a video that runs out halfway only goes on.
+      if (!isVideo(media)) sizeDue = true;
+      showTag(isVideo(media) ? 'Loading' : `Loading ${width} × ${height}`, true);
+    }, LOADING_AFTER);
+  }
+
+  // `media` has loaded: the corner gives its size, if that's due, or says nothing more.
+  function doneLoading(media) {
+    if (media !== full) return;
+    const due = sizeDue;
+    stopLoading();
+    if (due) showSizeTag();
+  }
+
+  // No longer loading, or no more of it will come.
+  function stopLoading(media = full) {
+    if (media !== full) return;
+    clearTimeout(loadingTimer);
+    sizeDue = false;
+    if (sizeTag && sizeTag.firstChild.style.display !== 'none') hideTag();
+  }
+
+  // The image's size, and how much bigger than the thumbnail, for a moment.
   function showSizeTag() {
     if (!shown || !full || !current) return;
     const natural = sizeOf(full);
-    sizeTag.textContent = sizeLabel(natural, sizeFactor(natural, current.thumbSize, current.shownSize, devicePixelRatio || 1));
-    sizeTag.style.left = videoState.style.display === 'none' ? '8px' : 8 + videoState.offsetWidth + 6 + 'px';
-    sizeTag.style.opacity = '1';
-    sizeTag.style.display = 'block';
-    clearTimeout(sizeTagTimer);
+    showTag(sizeLabel(natural, sizeFactor(natural, current.thumbSize, current.shownSize, devicePixelRatio || 1)));
     sizeTagTimer = setTimeout(() => {
       sizeTag.style.opacity = '0';
-      sizeTagTimer = setTimeout(() => (sizeTag.style.display = 'none'), FADE * 2);
+      sizeTagTimer = setTimeout(hideTag, FADE * 2);
     }, 1600);
+  }
+
+  // `text` in the corner, after a small turning ring while `loading`, unless the spinner is there, for the next
+  // image on its way.
+  function showTag(text, loading = false) {
+    clearTimeout(sizeTagTimer);
+    if (spinner.style.display !== 'none') return;
+    const [ring, words] = sizeTag.children;
+    ring.style.display = loading ? 'block' : 'none';
+    words.textContent = text;
+    placeTag();
+    sizeTag.style.opacity = '1';
+    sizeTag.style.display = 'flex';
+  }
+
+  // Beside a video's icons, when there are any.
+  function placeTag() {
+    sizeTag.style.left = videoState.style.display === 'none' ? '8px' : 8 + videoState.offsetWidth + 6 + 'px';
+  }
+
+  function hideTag() {
+    clearTimeout(sizeTagTimer);
+    sizeTag.style.display = 'none';
+    sizeTag.firstChild.style.display = 'none';
   }
 
   // The popup's box with the checkerboard behind an image, or plain and dark.
@@ -1224,6 +1319,7 @@
     mutedIcon.style.display = muted ? 'block' : 'none';
     pausedIcon.style.display = paused ? 'block' : 'none';
     videoState.style.display = muted || paused ? 'flex' : 'none';
+    placeTag();
   }
 
   const isVideo = (media) => !!media && media.localName === 'video';
@@ -1361,8 +1457,8 @@
     keysPanel.style.display = 'none';
     videoState.style.display = 'none';
     dots.style.display = 'none';
-    clearTimeout(sizeTagTimer);
-    sizeTag.style.display = 'none';
+    stopLoading();
+    hideTag();
     tallBar.style.display = 'none';
     infoPanel.style.display = 'none';
     clearTimeout(hintTimer);
@@ -1391,6 +1487,7 @@
     }
     const url = item.urls[index];
     const video = isVideoAddress(item, url);
+    if (!video && !item.thumbSize && item.thumb && item.thumb !== url) measureThumb(item);
     const media = video ? makeVideo() : make('img');
     loading = media;
     let sized = false;
@@ -1408,8 +1505,12 @@
     // rest of it doesn't come (a video's connection lost partway, say), with a note.
     const next = () => {
       if (loading !== media) return;
-      if (sized) note("Couldn't load the rest of it");
-      else fetchMedia(item, done, index + 1);
+      if (sized) {
+        stopLoading(media);
+        note("Couldn't load the rest of it");
+      } else {
+        fetchMedia(item, done, index + 1);
+      }
     };
     // Loaded without a size, it can't be shown: a sound-only video, or an SVG with no width and height of its own
     // (which Firefox reports as 0 by 0). On to the next address then.
@@ -1432,6 +1533,14 @@
     poll();
   }
 
+  // A CSS background's own size comes from loading it as an image, from the cache: in time for it to stand in for
+  // the full image (showMedia), which takes longer.
+  function measureThumb(item) {
+    const thumb = make('img');
+    thumb.addEventListener('load', () => hasSize(thumb) && (item.thumbSize = sizeOf(thumb)));
+    thumb.src = item.thumb;
+  }
+
   // Muted, so it may play on its own, and looping, as a GIF does, unless it has sound: a video with sound plays
   // once, as a video player plays it, and stops at its end, where → goes on to the next image. Its progress shows
   // on the popup's bar, and whether it's muted or paused in its corner.
@@ -1447,6 +1556,9 @@
       video.addEventListener(type, () => video === full && showProgress())
     );
     ['play', 'pause', 'volumechange'].forEach((type) => video.addEventListener(type, () => video === full && showVideoState()));
+    // Out of what has loaded, and with enough again to play on.
+    video.addEventListener('waiting', () => video === full && watchLoading(video));
+    ['canplay', 'playing'].forEach((type) => video.addEventListener(type, () => doneLoading(video)));
     return video;
   }
 
@@ -1496,7 +1608,8 @@
     const carry = shown && !!full && !fadeTimer;
     gallery = galleryOf(target.el);
     showMedia(target, media, box, 0, carry);
-    showSizeTag();
+    sizeDue = true;
+    if (isLoaded(media)) doneLoading(media);
     // Come along a row of thumbnails, the next one along loads too.
     preloadAround(warmTimer && warm ? warm.from : null);
   }
@@ -1792,6 +1905,9 @@
   // downloads button, along a curve: drawn into a canvas, which a video's frame can be too.
   function flyToDownloads() {
     if (!MOTION || !shown || !full || !hostBox || actualSize) return;
+    // An image still loading would be drawn blank: the thumbnail standing in for it flies, or nothing does.
+    const seen = isStoodInFor(full) ? thumbImg : full;
+    if (!isVideo(seen) && !seen.complete) return;
     const { left, top, width, height } = hostBox;
     const scale = Math.min(1, 320 / Math.max(width, height));
     const canvas = make('canvas');
@@ -1800,11 +1916,12 @@
     try {
       // A tall image shown wide: the part in view.
       if (tall) {
-        const from = (-parseFloat(full.style.top) || 0) * (tall.natural.width / width);
-        const part = height * (tall.natural.width / width);
-        canvas.getContext('2d').drawImage(full, 0, from, tall.natural.width, part, 0, 0, canvas.width, canvas.height);
+        const natural = sizeOf(seen).width;
+        const from = (-parseFloat(seen.style.top) || 0) * (natural / width);
+        const part = height * (natural / width);
+        canvas.getContext('2d').drawImage(seen, 0, from, natural, part, 0, 0, canvas.width, canvas.height);
       } else {
-        canvas.getContext('2d').drawImage(full, 0, 0, canvas.width, canvas.height);
+        canvas.getContext('2d').drawImage(seen, 0, 0, canvas.width, canvas.height);
       }
     } catch (err) {
       return;
@@ -1868,7 +1985,8 @@
     }
     const png = pngOf(full);
     png.catch(() => {}); // the clipboard says it failed
-    note('Copying…');
+    // Said until it's copied: an image still loading is copied once it has.
+    note('Copying…', 60000);
     try {
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
       note('Image copied');
@@ -1883,7 +2001,15 @@
   // its first bytes, is drawn into one.
   async function pngOf(img) {
     try {
-      return await canvasPng(img, img.naturalWidth, img.naturalHeight);
+      let image = img;
+      if (!img.complete) {
+        // Still loading, it would be drawn blank. An image of its own joins the loading going on, and stays with it
+        // if the popup closes.
+        image = make('img');
+        image.src = img.currentSrc || img.src;
+        await image.decode();
+      }
+      return await canvasPng(image, image.naturalWidth, image.naturalHeight);
     } catch (err) {
       // Not readable here: fetched instead.
     }

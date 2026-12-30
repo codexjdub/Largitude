@@ -23,6 +23,19 @@ const types = {
 // Only the extension and the test files. The rest of the repo (.git, local notes, node_modules) stays private.
 const isServed = (file) => /^(extension|test)[/\\]/.test(file) && !file.split(/[/\\]/).some((part) => part.startsWith('.'));
 
+// Sends `part`, which starts at byte `start` of its file. With ?first=20000&after=1500 in the address, the file's first
+// 20,000 bytes go at once, and the rest 1.5 seconds later, as from a slow site.
+function send(res, part, start, query) {
+  const first = Number(query.get('first'));
+  const now = first > 0 ? Math.max(0, first - start) : part.length;
+  if (now >= part.length) {
+    res.end(part);
+    return;
+  }
+  if (now) res.write(part.subarray(0, now));
+  setTimeout(() => res.end(part.subarray(now)), Number(query.get('after')) || 0);
+}
+
 createServer(async (req, res) => {
   let path = '';
   let query = new URLSearchParams();
@@ -53,18 +66,11 @@ createServer(async (req, res) => {
         return;
       }
       res.writeHead(206, { ...headers, 'content-range': `bytes ${start}-${end}/${size}` });
-      res.end(body.subarray(start, end + 1));
+      send(res, body.subarray(start, end + 1), start, query);
       return;
     }
     res.writeHead(200, headers);
-    // ?first=20000&after=1500 sends the first 20,000 bytes, and the rest 1.5 seconds later, as a slow site would.
-    const first = Number(query.get('first'));
-    if (first > 0 && first < body.length) {
-      res.write(body.subarray(0, first));
-      setTimeout(() => res.end(body.subarray(first)), Number(query.get('after')) || 0);
-      return;
-    }
-    res.end(body);
+    send(res, body, 0, query);
   } catch (err) {
     res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found');
   }

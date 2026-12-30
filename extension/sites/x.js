@@ -4,25 +4,33 @@
   const PHOTO = /\/status\/\d+\/photo\/\d+$/;
   const GIF = /^https?:\/\/video\.twimg\.com\/tweet_video\//;
 
+  // Photos and video stills at the size `name`. Older addresses carry the format in the path: <id>.jpg, or
+  // <id>.jpg:large; newer ones give it in format=, and name= picks the size: small, medium, large, orig, ….
+  const sized = (name) => [
+    [
+      /^(https?:\/\/pbs\.twimg\.com\/(?:media|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\/[^?#]+?)\.(jpe?g|png|webp)(?::\w+)?(?:[?#].*)?$/i,
+      (match, path, format) => path + '?format=' + format.toLowerCase() + '&name=' + name,
+    ],
+    [
+      /^https?:\/\/pbs\.twimg\.com\/(?:media|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\/[^?#.]+(?:[?#].*)?$/,
+      (address) => {
+        const url = new URL(address);
+        if (url.searchParams.get('name') === 'orig') return address;
+        url.searchParams.set('name', name);
+        return url.href;
+      },
+    ],
+  ];
+
   addSite({
     name: 'X',
     larger: [
       // A GIF is an MP4 on video.twimg.com, named after its still. The still, at its largest, stays as the fallback.
       [/^https?:\/\/pbs\.twimg\.com\/tweet_video_thumb\/([\w-]+)(?:\.\w+)?(?:[?#].*)?$/, 'https://video.twimg.com/tweet_video/$1.mp4'],
-      // Photos and video stills. Older addresses carry the format in the path: <id>.jpg, or <id>.jpg:large.
-      [
-        /^(https?:\/\/pbs\.twimg\.com\/(?:media|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\/[^?#]+?)\.(jpe?g|png|webp)(?::\w+)?(?:[?#].*)?$/i,
-        (match, path, format) => path + '?format=' + format.toLowerCase() + '&name=orig',
-      ],
-      // Newer ones give it in format=, and name= picks the size: small, medium, large, orig, ….
-      [
-        /^https?:\/\/pbs\.twimg\.com\/(?:media|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\/[^?#.]+(?:[?#].*)?$/,
-        (address) => {
-          const url = new URL(address);
-          url.searchParams.set('name', 'orig');
-          return url.href;
-        },
-      ],
+      // X has the original only in the format it was uploaded in, which the page's copy may not be; 4096x4096, as
+      // large up to that, it has in every format.
+      ...sized('orig'),
+      ...sized('4096x4096'),
       // Profile pictures are cut down from the original, named with _normal, _bigger, _400x400 and the like.
       [/^(https?:\/\/pbs\.twimg\.com\/profile_images\/[^?#]+?)_(?:normal|bigger|mini|reasonably_small|\d+x\d+)(\.\w+)(?:[?#].*)?$/, '$1$2'],
       // Profile banners: the last part of the path is the size; 1500x500 is the largest.

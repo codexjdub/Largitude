@@ -18,7 +18,7 @@ Rest the mouse on a thumbnail, a picture in a post, or a link to an image or vid
 - **Loads early**: the full-size image starts loading while you're still resting on the thumbnail, so it's often ready the moment the popup opens.
 - **Forgiving edges**: slipping just off the edge of a thumbnail doesn't close the popup.
 - **Carries over along a row**: once a popup is open, moving straight on to another image of about the same size changes the popup to it almost at once, without closing it. It opens on the side away from where you're heading, so it doesn't cover the thumbnails ahead, and the next thumbnail along starts loading before you reach it.
-- **Size at a glance**: for a moment, a corner says how big the image is and how much bigger than the thumbnail.
+- **Size at a glance**: for a moment, a corner says how big the image is and how much bigger than the thumbnail. If the image is slow to load, the corner says it's loading first.
 - **Transparent images** show a checkerboard through their transparent parts.
 
 ### What it shows
@@ -88,7 +88,7 @@ While the popup is open:
 | --- | --- |
 | S | Save the image or video; for one you've already saved, it says so, and S again saves a copy |
 | O | Open it in a new tab |
-| C | Copy the image (on https pages, where Firefox allows it) |
+| C | Copy the image (on https pages, where Firefox allows it); one still loading is copied once it has loaded |
 | Shift+C | Copy the image's or video's address |
 
 **Video**

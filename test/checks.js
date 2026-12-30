@@ -99,7 +99,8 @@
     // The image's size, in the corner for a moment once it opens, and a note.
     const size = shown((text) => /^\d+ × \d+/.test(text));
     const toast = children[children.length - 1];
-    const note = shown((text) => /[a-z]/i.test(text) && !/^\d+ × \d+/.test(text));
+    const loading = shown((text) => /^Loading/.test(text));
+    const note = shown((text) => /[a-z]/i.test(text) && !/^\d+ × \d+|^Loading/.test(text));
     // Where the popup is placed, which is where it is once it has grown or turned into place.
     const px = (side) => parseFloat(host.style.getPropertyValue(side)) || 0;
     const box = { left: px('left'), top: px('top'), width: px('width'), height: px('height') };
@@ -110,6 +111,7 @@
       counter: counter ? counter.textContent : '',
       note: note ? note.textContent : '',
       size: size ? size.textContent : '',
+      loading: loading ? loading.textContent : '',
       // The note at the bottom, whatever it says: "0:05 / 0:42" too.
       toast: toast.style.display !== 'none' ? toast.textContent : '',
       box,
@@ -603,6 +605,8 @@
     const fades = /opacity/.test(host.style.transition);
     const grew = still || growing.some((value) => /scale\(0\.\d+\)/.test(value));
     const checkered = /conic-gradient/.test(popupIn(document).stage.style.backgroundImage);
+    const edges = [host, host.shadowRoot.children[1]].map((el) => el.style.boxShadow);
+    report(edges.every((shadow) => /rgba\(255, 255, 255/.test(shadow)), 'the popup and the line of keys have a light edge, for dark pages', edges.join(' and '));
     report(fades && grew && checkered, 'the popup fades in, growing out of the thumbnail, with a checkerboard behind the image', `transition "${host.style.transition}", transforms ${growing.join(' → ')}, background "${popupIn(document).stage.style.backgroundImage.slice(0, 40)}"`);
     let gone = false;
     const shrinking = await transformsDuring(async () => {
@@ -636,7 +640,11 @@
       await until(() => popupIn(document).open && popupIn(document).full, 3000);
       let now = seen();
       report(now.thumb && !now.filter && !now.full && !now.loaded, 'while the full image loads, the thumbnail shows, sharp, and not the coarse start of the image', JSON.stringify(now));
+      const early = popupIn(document).loading || popupIn(document).size;
+      const said = await until(() => popupIn(document).loading, 1500);
       await until(() => seen().full, 4000);
+      const sized = popupIn(document).size;
+      report(!early && said === 'Loading 1600 × 1200' && /^1600 × 1200/.test(sized) && !popupIn(document).loading, 'once that has taken a while, the corner says it is loading, and then gives the size', `at first "${early}", then "${said}", then "${sized}"`);
       settled(document);
       await until(() => !seen().thumb, 1000);
       now = seen();
@@ -657,6 +665,112 @@
       const after = popupIn(document).src;
       report(now.thumb && after === 'full-1600x1200.svg' && seen().full && (still || out.join() === 'thumb-200x150.svg') && gone, 'moved on from before it has loaded, its thumbnail goes out in its place', `${JSON.stringify(now)}, then ${after}, going out: ${out.join(', ') || 'nothing'}, ${images().length} images left`);
     } finally {
+      await away(document);
+      box.remove();
+    }
+  }
+
+  // The thumbnail stands in too for a CSS background, whose size the page doesn't give, and for a long image, moving
+  // with it; a placeholder of a pixel doesn't. A video that has run out of what has loaded says it's loading.
+  async function checkStandInMore() {
+    const run = Date.now();
+    const slow = (file, first, after) => `images/${file}?first=${first}&after=${after}&run=${run}`;
+    const pixel = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+    const box = document.createElement('div');
+    box.innerHTML = `
+      <a href="${slow('progressive-1600x1200.jpg', 20000, 4000)}"><div style="width:200px;height:150px;background:url(images/thumb-200x150.svg) center / cover"></div></a>
+      <a href="${slow('long-600x3000.jpg', 4000, 4000)}"><img src="images/tall-600x3000.svg" width="60" height="300" alt=""></a>
+      <a href="${slow('square-800x800.jpg', 3000, 4000)}"><img src="${pixel}" width="150" height="150" alt=""></a>
+      <a href="${slow('clip-long.webm', 50000, 2500)}"><img src="images/thumb-200x150.svg" width="200" height="150" alt=""></a>`;
+    document.body.append(box);
+    const [background, long, square, clip] = [...box.querySelectorAll('a')].map((a) => a.firstElementChild);
+    const open = async (el) => {
+      await away(document);
+      await wait(WARM_FOR + 100);
+      const point = await hover(document, el);
+      await until(() => popupIn(document).open && popupIn(document).full, 3000);
+      return point;
+    };
+    const state = () => {
+      const { stage, full } = popupIn(document);
+      const thumb = stage && stage.firstElementChild;
+      return { thumb: !!thumb && thumb.style.display !== 'none' ? thumb.src.split('/').pop().slice(0, 24) : '', hidden: !!full && full.style.visibility === 'hidden', loaded: !!full && full.complete };
+    };
+    try {
+      await open(background);
+      let now = state();
+      report(now.thumb === 'thumb-200x150.svg' && now.hidden && !now.loaded, 'a CSS background stands in for its full image as it loads', JSON.stringify(now));
+      const point = await open(long);
+      now = state();
+      const { full, stage } = popupIn(document);
+      const tops = () => [stage.firstElementChild, full].map((el) => parseFloat(el.style.top));
+      const middle = tops();
+      moveTo(document, point.x, point.y + 60);
+      const lower = tops();
+      report(now.thumb === 'tall-600x3000.svg' && now.hidden && middle[0] === middle[1] && lower[0] === lower[1] && lower[0] < middle[0], "a long image's thumbnail stands in for it, and moves with the mouse as it does", `${JSON.stringify(now)}, tops ${middle} then ${lower}`);
+      await open(square);
+      now = state();
+      report(!now.thumb && !now.hidden && !now.loaded, "a placeholder of one pixel doesn't stand in: the image fills in", JSON.stringify(now));
+      // The first 50,000 bytes play at once; 15 seconds in is past them.
+      await open(clip);
+      const video = popupIn(document).full;
+      const before = popupIn(document).loading;
+      video.currentTime = 15;
+      const said = await until(() => popupIn(document).loading, 1500);
+      const went = await until(() => !popupIn(document).loading, 6000);
+      report(video.localName === 'video' && !before && said === 'Loading' && went, "a video waiting for more of itself says it's loading, until it goes on", `a ${video.localName}, at first "${before}", then "${said}", gone ${went}`);
+    } finally {
+      await away(document);
+      box.remove();
+    }
+  }
+
+  // The share of a canvas's pixels with something drawn on them, from 0 to 1.
+  function shareDrawn(canvas) {
+    const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+    let drawn = 0;
+    for (let i = 3; i < data.length; i += 4) drawn += data[i] ? 1 : 0;
+    return drawn / (data.length / 4);
+  }
+
+  // Only with ?standalone, where the clipboard can be stood in for. C on an image still loading copies it once it has
+  // loaded, all of it, and S sends its thumbnail flying meanwhile.
+  async function checkCopyWhileLoading() {
+    const box = document.createElement('div');
+    box.innerHTML = `<a href="images/progressive-1600x1200.jpg?first=20000&after=2500&run=${Date.now()}"><img src="images/thumb-200x150.svg" width="200" height="150" alt=""></a>`;
+    document.body.append(box);
+    let image = null;
+    navigator.clipboard.write = async (items) => {
+      image = await items[0].getType('image/png');
+    };
+    try {
+      await away(document);
+      await wait(WARM_FOR + 100);
+      await hover(document, box.querySelector('img'));
+      await until(() => popupIn(document).open && popupIn(document).full, 3000);
+      const loaded = popupIn(document).full.complete;
+      pressReaches('c');
+      await wait(100);
+      const [early, first] = [!!image, popupIn(document).note];
+      // S meanwhile: what flies off is the thumbnail, not a blank.
+      pressReaches('s');
+      const flying = await until(() => document.querySelector('largitude-popup').shadowRoot.querySelector('canvas'), 1000);
+      const drawn = flying ? shareDrawn(flying) : 0;
+      const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      report(!popupIn(document).full.complete && (still || drawn === 1), 'S on an image still loading sends its thumbnail flying', `${flying ? Math.round(drawn * 100) + '% drawn' : 'nothing flew'}`);
+      // The browser may take several seconds to make the PNG: Chromium does it when it has nothing else to do.
+      const noted = await until(() => image && /image copied/i.test(popupIn(document).note || ''), 20000);
+      let seen = 0;
+      if (image) {
+        const bitmap = await createImageBitmap(image);
+        const canvas = document.createElement('canvas');
+        [canvas.width, canvas.height] = [bitmap.width, bitmap.height];
+        canvas.getContext('2d').drawImage(bitmap, 0, 0);
+        seen = shareDrawn(canvas);
+      }
+      report(!loaded && !early && first === 'Copying…' && noted && seen === 1, 'C on an image still loading copies all of it once it has loaded', `loaded ${loaded}, copied at once ${early}, note "${first}", then ${noted}, ${Math.round(seen * 100)}% of it there`);
+    } finally {
+      delete navigator.clipboard.write;
       await away(document);
       box.remove();
     }
@@ -1130,6 +1244,8 @@
     await checkLateError();
     await checkLook();
     await checkStandIn();
+    await checkStandInMore();
+    if (standalone) await checkCopyWhileLoading();
     await checkSizeAndInfo();
     await checkWarm();
     await checkLoadAhead();
