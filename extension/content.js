@@ -61,7 +61,7 @@
   let lastStep = 0; // the way ← → last moved, 1 or -1, until the pointer moves on to another image or the popup goes
   let settleTimer = 0; // the shorter wait, once the pointer has stopped on the image
   let partTimer = 0; // while the pointer is off the popup's image, before the popup goes
-  let moves = []; // the pointer's last places, with when it was there: { x, y, t }, oldest first
+  const moves = []; // the pointer's last places, with when it was there: { x, y, t }, oldest first
 
   // ---- Finding the image under the pointer ----
 
@@ -637,21 +637,24 @@
       'box-shadow': '0 0 0 6px rgba(0, 0, 0, 0.45)',
     });
     spin(spinner);
-    // Where in a gallery the image is: "2 / 5".
-    counter = make('div');
-    setStyles(counter, {
+    // A small dark label in one of the top corners.
+    const CORNER = {
       position: 'absolute',
       'z-index': '1',
       top: '8px',
-      right: '8px',
       padding: '2px 8px',
       'border-radius': '10px',
       background: 'rgba(0, 0, 0, 0.6)',
       color: '#fff',
-      font: '600 12px/18px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+      font: `600 12px/18px ${FONT}`,
       'font-variant-numeric': 'tabular-nums',
       display: 'none',
-    });
+    };
+    // Centered along the bottom.
+    const BOTTOM = { position: 'absolute', 'z-index': '1', left: '50%', bottom: '10px', transform: 'translateX(-50%)', display: 'none' };
+    // Where in a gallery the image is: "2 / 5".
+    counter = make('div');
+    setStyles(counter, { ...CORNER, right: '8px' });
     // How far a video has played: a thin bar along the bottom.
     progress = make('div');
     setStyles(progress, {
@@ -667,68 +670,33 @@
     // A short note at the bottom, such as "Saved".
     toast = make('div');
     setStyles(toast, {
-      position: 'absolute',
-      'z-index': '1',
-      left: '50%',
-      bottom: '10px',
-      transform: 'translateX(-50%)',
+      ...BOTTOM,
       padding: '4px 12px',
       'border-radius': '12px',
       background: 'rgba(0, 0, 0, 0.7)',
       color: '#fff',
-      font: '600 13px/18px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+      font: `600 13px/18px ${FONT}`,
       'white-space': 'nowrap',
-      display: 'none',
     });
     // In a video's top left corner, whether its sound is off and whether it's paused, as icons.
     videoState = make('div');
-    setStyles(videoState, {
-      position: 'absolute',
-      'z-index': '1',
-      top: '8px',
-      left: '8px',
-      gap: '6px',
-      padding: '4px 7px',
-      'border-radius': '10px',
-      background: 'rgba(0, 0, 0, 0.6)',
-      display: 'none',
-    });
+    setStyles(videoState, { ...CORNER, left: '8px', gap: '6px', padding: '4px 7px' });
     const muted = icon([{ d: 'M2 5.5h3L9 2.5v11l-4-3H2z' }, { d: 'M11 5.5l4 5M15 5.5l-4 5', stroke: true }]);
     const paused = icon([{ d: 'M3.5 3h3v10h-3zM9.5 3h3v10h-3z' }]);
     videoState.append(muted, paused);
     // Under a gallery's image, a dot for each image, the one shown brighter.
     dots = make('div');
-    setStyles(dots, {
-      position: 'absolute',
-      'z-index': '1',
-      left: '50%',
-      bottom: '10px',
-      transform: 'translateX(-50%)',
-      gap: '6px',
-      padding: '4px 7px',
-      'border-radius': '8px',
-      background: 'rgba(0, 0, 0, 0.35)',
-      display: 'none',
-    });
+    setStyles(dots, { ...BOTTOM, gap: '6px', padding: '4px 7px', 'border-radius': '8px', background: 'rgba(0, 0, 0, 0.35)' });
     // The image's size, and how much bigger than the thumbnail, for a moment once the popup opens; before that, if
     // it's taking a while, that it's loading, with a small ring turning.
     sizeTag = make('div');
     setStyles(sizeTag, {
-      position: 'absolute',
-      'z-index': '1',
-      top: '8px',
+      ...CORNER,
       left: '8px',
-      padding: '2px 8px',
-      'border-radius': '10px',
-      background: 'rgba(0, 0, 0, 0.6)',
-      color: '#fff',
-      font: `600 12px/18px ${FONT}`,
-      'font-variant-numeric': 'tabular-nums',
       'white-space': 'nowrap',
       'align-items': 'center',
       gap: '7px',
       transition: `opacity ${FADE * 2}ms ease-out`,
-      display: 'none',
     });
     sizeTag.append(smallRing(), make('span'));
     // For a tall image shown wide, which part of it is in view: a thin bar along the right edge.
@@ -2401,11 +2369,11 @@
   document.addEventListener('visibilitychange', () => document.hidden && hide());
   // Leaving the window (or entering a frame in it).
   document.addEventListener('mouseout', (event) => !event.relatedTarget && (hovered || shown) && hide(), passive);
-  // Escape closes the popup, ← → move through a gallery and on through the page's images, S saves, O opens in a new tab, C copies the image and
-  // Shift+C the address, Z shows the actual size, R turns the image, F flips it, I shows details, ? lists the keys,
-  // and for a video M turns the sound on or off, Space pauses and ← → go back or on, without the keys also reaching
-  // the page, which might close a dialog, move a carousel, scroll or have shortcuts of its own. The key pressed
-  // lights up where the keys show.
+  // Escape closes the popup, ← → move through a gallery and on through the page's images, S saves, O opens in a new
+  // tab, C copies the image and Shift+C the address, Z shows the actual size, R turns the image, F flips it, I shows
+  // details, ? lists the keys, and for a video M turns the sound on or off, Space pauses and ← → go back or on,
+  // without the keys also reaching the page, which might close a dialog, move a carousel, scroll or have shortcuts
+  // of its own. The key pressed lights up where the keys show.
   window.addEventListener(
     'keydown',
     (event) => {

@@ -1,6 +1,7 @@
 # Submits each new release of the extension to Firefox Add-ons (addons.mozilla.org), with the notes for
 # Mozilla's reviewers (amo/reviewer-notes.txt) and the release's "What's new", and sets the listing's
-# description to amo/description.txt. Mozilla's review then runs as for an upload by hand. There is no build step, so extension/ is sent as it is and no source package is needed.
+# description to amo/description.txt. Mozilla's review then runs as for an upload by hand. There is no build step,
+# so extension/ is sent as it is and no source package is needed.
 #
 # Needs two repository secrets, from an API key created at https://addons.mozilla.org/developers/addon/api/key/:
 #   AMO_JWT_ISSUER   the "JWT issuer"

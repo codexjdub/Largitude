@@ -154,6 +154,42 @@
     await until(() => !popupIn(doc).open, 1000);
   }
 
+  // Off any image for long enough that the next one opens after the whole wait, not at once as just after a popup.
+  async function afresh() {
+    await away(document);
+    await wait(WARM_FOR + 100);
+  }
+
+  // The popup of `el`, opened afresh and with its image in it, loaded or not. Answers with where the pointer is.
+  async function openOn(el) {
+    await afresh();
+    const point = await hover(document, el);
+    await until(() => popupIn(document).open && popupIn(document).full, 3000);
+    return point;
+  }
+
+  // Something for the page to show at its end, until the check that made it removes it.
+  function addBox(html) {
+    const box = document.createElement('div');
+    box.innerHTML = html;
+    document.body.append(box);
+    return box;
+  }
+
+  // The popup once it shows what `test` asks for, or null after a few seconds.
+  const showing = (test) =>
+    until(() => {
+      const popup = popupIn(document);
+      return popup.open && test(popup) ? popup : null;
+    }, 3000);
+
+  // The same, once a key pressed has moved it on, without the key reaching the page.
+  async function step(key, test) {
+    settled(document);
+    const reached = pressReaches(key);
+    return !reached && (await showing(test));
+  }
+
   // The popup is inside the window and, unless it covers the window, beside the pointer rather than on it.
   function placement(doc, box, point) {
     const view = doc.documentElement;
@@ -531,9 +567,7 @@
   async function checkBehavior() {
     const el = document.querySelector('.case .target');
     const isOpen = () => popupIn(document).open;
-    await away(document);
-    // Just after a popup, the next opens at once.
-    await wait(WARM_FOR + 100);
+    await afresh();
     let point = await hover(document, el);
     await wait(DELAY / 4);
     report(!isOpen(), 'waits for the pointer to rest before opening', WAIT);
@@ -625,11 +659,9 @@
   // thumbnail shows, sharp, until all of it has come, and the image then takes over. Moved on from before that, the
   // thumbnail is what goes out.
   async function checkStandIn() {
-    const box = document.createElement('div');
     const slow = (after) => new URL(`images/progressive-1600x1200.jpg?first=20000&after=${after}&run=${Date.now()}`, location.href).href;
     const thumbnail = '<img src="images/thumb-200x150.svg" width="200" height="150" alt="">';
-    box.innerHTML = `<a href="${slow(2000)}">${thumbnail}</a> <a href="${slow(20000)}">${thumbnail}</a> <a href="images/full-1600x1200.svg">${thumbnail}</a>`;
-    document.body.append(box);
+    const box = addBox(`<a href="${slow(2000)}">${thumbnail}</a> <a href="${slow(20000)}">${thumbnail}</a> <a href="images/full-1600x1200.svg">${thumbnail}</a>`);
     const [first, second] = box.querySelectorAll('img');
     const seen = () => {
       const { stage, full } = popupIn(document);
@@ -638,10 +670,7 @@
       return { thumb: isSeen(thumb) && /thumb-200x150\.svg$/.test(thumb.src), filter: thumb ? thumb.style.filter : '', full: isSeen(full), loaded: !!full && full.complete };
     };
     try {
-      await away(document);
-      await wait(WARM_FOR + 100);
-      await hover(document, first);
-      await until(() => popupIn(document).open && popupIn(document).full, 3000);
+      await openOn(first);
       let now = seen();
       report(now.thumb && !now.filter && !now.full && !now.loaded, 'while the full image loads, the thumbnail shows, sharp, and not the coarse start of the image', JSON.stringify(now));
       const early = popupIn(document).loading || popupIn(document).size;
@@ -653,10 +682,7 @@
       await until(() => !seen().thumb, 1000);
       now = seen();
       report(now.full && now.loaded && !now.thumb, 'once it has loaded, the full image takes over from the thumbnail', JSON.stringify(now));
-      await away(document);
-      await wait(WARM_FOR + 100);
-      await hover(document, second);
-      await until(() => popupIn(document).open && popupIn(document).full, 3000);
+      await openOn(second);
       settled(document);
       now = seen();
       pressReaches('ArrowRight');
@@ -680,31 +706,22 @@
     const run = Date.now();
     const slow = (file, first, after) => `images/${file}?first=${first}&after=${after}&run=${run}`;
     const pixel = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-    const box = document.createElement('div');
-    box.innerHTML = `
+    const box = addBox(`
       <a href="${slow('progressive-1600x1200.jpg', 20000, 4000)}"><div style="width:200px;height:150px;background:url(images/thumb-200x150.svg) center / cover"></div></a>
       <a href="${slow('long-600x3000.jpg', 4000, 4000)}"><img src="images/tall-600x3000.svg" width="60" height="300" alt=""></a>
       <a href="${slow('square-800x800.jpg', 3000, 4000)}"><img src="${pixel}" width="150" height="150" alt=""></a>
-      <a href="${slow('clip-long.webm', 50000, 2500)}"><img src="images/thumb-200x150.svg" width="200" height="150" alt=""></a>`;
-    document.body.append(box);
+      <a href="${slow('clip-long.webm', 50000, 2500)}"><img src="images/thumb-200x150.svg" width="200" height="150" alt=""></a>`);
     const [background, long, square, clip] = [...box.querySelectorAll('a')].map((a) => a.firstElementChild);
-    const open = async (el) => {
-      await away(document);
-      await wait(WARM_FOR + 100);
-      const point = await hover(document, el);
-      await until(() => popupIn(document).open && popupIn(document).full, 3000);
-      return point;
-    };
     const state = () => {
       const { stage, full } = popupIn(document);
       const thumb = stage && stage.firstElementChild;
       return { thumb: !!thumb && thumb.style.display !== 'none' ? thumb.src.split('/').pop().slice(0, 24) : '', hidden: !!full && full.style.visibility === 'hidden', loaded: !!full && full.complete };
     };
     try {
-      await open(background);
+      await openOn(background);
       let now = state();
       report(now.thumb === 'thumb-200x150.svg' && now.hidden && !now.loaded, 'a CSS background stands in for its full image as it loads', JSON.stringify(now));
-      const point = await open(long);
+      const point = await openOn(long);
       now = state();
       const { full, stage } = popupIn(document);
       const tops = () => [stage.firstElementChild, full].map((el) => parseFloat(el.style.top));
@@ -712,11 +729,11 @@
       moveTo(document, point.x, point.y + 60);
       const lower = tops();
       report(now.thumb === 'tall-600x3000.svg' && now.hidden && middle[0] === middle[1] && lower[0] === lower[1] && lower[0] < middle[0], "a long image's thumbnail stands in for it, and moves with the mouse as it does", `${JSON.stringify(now)}, tops ${middle} then ${lower}`);
-      await open(square);
+      await openOn(square);
       now = state();
       report(!now.thumb && !now.hidden && !now.loaded, "a placeholder of one pixel doesn't stand in: the image fills in", JSON.stringify(now));
       // The first 50,000 bytes play at once; 15 seconds in is past them.
-      await open(clip);
+      await openOn(clip);
       const video = popupIn(document).full;
       const before = popupIn(document).loading;
       video.currentTime = 15;
@@ -731,14 +748,9 @@
 
   // A GIF plays as it arrives, over its thumbnail, and the details opened meanwhile get its file's size once it's in.
   async function checkGif() {
-    const box = document.createElement('div');
-    box.innerHTML = `<a href="images/anim-480x360.gif?first=8000&after=2500&run=${Date.now()}"><img src="images/thumb-200x150.svg" width="160" height="120" alt=""></a>`;
-    document.body.append(box);
+    const box = addBox(`<a href="images/anim-480x360.gif?first=8000&after=2500&run=${Date.now()}"><img src="images/thumb-200x150.svg" width="160" height="120" alt=""></a>`);
     try {
-      await away(document);
-      await wait(WARM_FOR + 100);
-      await hover(document, box.querySelector('img'));
-      await until(() => popupIn(document).open && popupIn(document).full, 3000);
+      await openOn(box.querySelector('img'));
       const { full, stage } = popupIn(document);
       const early = { loaded: full.complete, hidden: full.style.visibility === 'hidden', thumb: stage.firstElementChild.style.display !== 'none' };
       pressReaches('i');
@@ -759,15 +771,12 @@
   // a text box in focus, that line says why keys don't work. Only with ?standalone, S is said to take a while, to
   // fail, and to be lost sight of.
   async function checkUnderneath() {
-    const box = document.createElement('div');
-    box.innerHTML = `<input type="text" aria-label="A text box"><input type="checkbox" aria-label="A checkbox">
-      <a href="images/small-150x150.svg?run=${Date.now()}"><img src="images/thumb-48x48.svg" width="48" height="48" alt=""></a>`;
-    document.body.append(box);
+    const box = addBox(`<input type="text" aria-label="A text box"><input type="checkbox" aria-label="A checkbox">
+      <a href="images/small-150x150.svg?run=${Date.now()}"><img src="images/thumb-48x48.svg" width="48" height="48" alt=""></a>`);
     const [text, checkbox] = box.querySelectorAll('input');
     const inWindow = (rect) => rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
     try {
-      await away(document);
-      await wait(WARM_FOR + 100);
+      await afresh();
       await hover(document, box.querySelector('img'));
       const said = await until(() => popupIn(document).under, 3000);
       settled(document);
@@ -837,18 +846,13 @@
   // Only with ?standalone, where the clipboard can be stood in for. C on an image still loading copies it once it has
   // loaded, all of it, and S sends its thumbnail flying meanwhile.
   async function checkCopyWhileLoading() {
-    const box = document.createElement('div');
-    box.innerHTML = `<a href="images/progressive-1600x1200.jpg?first=20000&after=2500&run=${Date.now()}"><img src="images/thumb-200x150.svg" width="200" height="150" alt=""></a>`;
-    document.body.append(box);
+    const box = addBox(`<a href="images/progressive-1600x1200.jpg?first=20000&after=2500&run=${Date.now()}"><img src="images/thumb-200x150.svg" width="200" height="150" alt=""></a>`);
     let image = null;
     navigator.clipboard.write = async (items) => {
       image = await items[0].getType('image/png');
     };
     try {
-      await away(document);
-      await wait(WARM_FOR + 100);
-      await hover(document, box.querySelector('img'));
-      await until(() => popupIn(document).open && popupIn(document).full, 3000);
+      await openOn(box.querySelector('img'));
       const loaded = popupIn(document).full.complete;
       pressReaches('c');
       await wait(100);
@@ -958,8 +962,7 @@
       const rect = el.getBoundingClientRect();
       return [Math.round(rect.left + rect.width / 2), Math.round(rect.top + rect.height / 2)];
     };
-    await away(document);
-    await wait(WARM_FOR + 100);
+    await afresh();
     await hover(document, first);
     await until(isOpen, 3000);
     // Off to the page's margin long enough for it to close, then on to the next.
@@ -984,12 +987,9 @@
   // The full image starts loading while the pointer rests, before the popup opens. Its address is new, so it isn't
   // in the cache.
   async function checkLoadAhead() {
-    const box = document.createElement('div');
     const address = new URL(`images/full-1600x1200.svg?ahead=${Date.now()}`, location.href).href;
-    box.innerHTML = `<a href="${address}"><img src="images/thumb-200x150.svg" width="200" height="150" alt=""></a>`;
-    document.body.append(box);
-    await away(document);
-    await wait(WARM_FOR + 100);
+    const box = addBox(`<a href="${address}"><img src="images/thumb-200x150.svg" width="200" height="150" alt=""></a>`);
+    await afresh();
     await hover(document, box.querySelector('img'));
     const opened = await until(() => popupIn(document).open, 3000);
     const at = performance.now();
@@ -1005,8 +1005,7 @@
   async function checkSpeed() {
     const el = document.querySelector('.case .target');
     const isOpen = () => popupIn(document).open;
-    await away(document);
-    await wait(WARM_FOR + 100);
+    await afresh();
     el.scrollIntoView({ block: 'center' });
     await wait(100);
     const rect = el.getBoundingClientRect();
@@ -1038,8 +1037,7 @@
     row.innerHTML = files.map((file) => `<a href="images/${file}"><img src="images/thumb-200x150.svg" width="60" height="45" alt=""></a>`).join('');
     document.body.append(row);
     const [a, b] = row.querySelectorAll('img');
-    await away(document);
-    await wait(WARM_FOR + 100);
+    await afresh();
     await hover(document, a);
     const first = await until(() => popupIn(document).src === files[0], 3000);
     const [ra, rb] = [a.getBoundingClientRect(), b.getBoundingClientRect()];
@@ -1118,13 +1116,6 @@
     await away(document);
   }
 
-  // The popup once it shows what `test` asks for, or null after a few seconds.
-  const showing = (test) =>
-    until(() => {
-      const popup = popupIn(document);
-      return popup.open && test(popup) ? popup : null;
-    }, 3000);
-
   // On Reddit's feed, ← → go on from post to post: from a picture to a video, which they skip through, going
   // back near its start and on near its end, then into a gallery at its first image, and on to the next post,
   // which loads before they get there; coming back, into the gallery at its last. A nudge of the mouse after
@@ -1137,13 +1128,7 @@
     // The last picture at a new address, so it isn't in the cache from a run before.
     const ahead = `mid-800x600.svg?feed=4&run=${Date.now()}`;
     last.srcset = `images/${ahead} 800w`;
-    const step = async (key, test) => {
-      settled(document);
-      const reached = pressReaches(key);
-      return !reached && (await showing(test));
-    };
-    await away(document);
-    await wait(WARM_FOR + 100);
+    await afresh();
     const point = await hover(document, first);
     const picture = await showing((p) => p.src === 'full-1600x1200.svg?feed=1');
     // The popup's video starts where the page's is: near its start, so it hasn't played to its end.
@@ -1186,13 +1171,7 @@
   // On Bluesky's feed, ← → go on through the posts' images, a post of two as a gallery, past the profile pictures.
   async function checkBlueskyFeed() {
     const feed = document.getElementById('bluesky-feed');
-    const step = async (key, test) => {
-      settled(document);
-      const reached = pressReaches(key);
-      return !reached && (await showing(test));
-    };
-    await away(document);
-    await wait(WARM_FOR + 100);
+    await afresh();
     await hover(document, feed.querySelector('button img'));
     const first = await showing((p) => p.src === 'full-1600x1200.svg?bsky=1');
     const pair = first && (await step('ArrowRight', (p) => p.counter === '1 / 2' && p.src === 'gallery-1.svg?bsky'));
