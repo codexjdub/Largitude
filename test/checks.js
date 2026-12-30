@@ -1,5 +1,5 @@
-// "Run checks" on the test page: hovers each card with synthetic mouse events, which Largitude's content script
-// receives like real ones, and lists what the popup showed. The results also go to window.largitudeChecks.
+// "Run checks" on the test page: hovers each card with synthetic mouse events, which Largitude goes by on this page
+// alone, loaded for testing, and lists what the popup showed. The results also go to window.largitudeChecks.
 (() => {
   const DELAY = 300; // Largitude's hover delay, with "Wait before showing" at Normal
   const WARM_FOR = 1000; // how long after a popup closes the next image opens at once
@@ -11,6 +11,8 @@
   const REVERSED = 'if "Reverse the mouse wheel in galleries" is on in Largitude\'s settings, turn it off for the checks';
   const WAIT = 'if "Wait before showing" isn\'t Normal in Largitude\'s settings, set it to Normal for the checks';
   const standalone = new URLSearchParams(location.search).has('standalone');
+  // Whether Largitude goes by the checks' events here (background.js's isTesting). Elsewhere, only checkFakes runs.
+  const believed = standalone || location.origin === 'http://127.0.0.1:8766';
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   // With ?standalone, Largitude's scripts run in the page, so the animations they start can be seen: each element
@@ -1302,12 +1304,69 @@
     await settle(null);
   }
 
-  async function run() {
-    const button = document.getElementById('run');
-    button.disabled = true;
-    results.replaceChildren();
-    lines.length = 0;
-    window.largitudeChecks = { done: false, lines };
+  // The mouse and keys a page makes up do nothing, or any page could open the popup and press S and O in the user's
+  // place. With ?standalone, Largitude is told for a while that this isn't the test page. With the extension, that's
+  // what the same page at another address is, such as http://localhost:8766/test/test-page.html; the popup to try the
+  // keys on is then opened by hand, which also shows that Largitude is there.
+  async function checkFakes() {
+    const el = document.querySelector('.case[data-gallery] .target');
+    const isOpen = () => popupIn(document).open;
+    const asked = [];
+    const send = standalone && browser.runtime.sendMessage;
+    if (standalone) {
+      await afresh();
+      await settle({ testing: false });
+      browser.runtime.sendMessage = (message) => {
+        if (message.type !== 'settings') asked.push(message.type);
+        return send(message);
+      };
+    }
+    try {
+      const point = await hover(document, el);
+      report(!(await until(isOpen, DELAY + 1000)), 'a hover the page makes up opens nothing', 'the popup opened');
+      if (standalone) {
+        await settle(null);
+        await hover(document, el);
+        await until(() => popupIn(document).counter, 3000);
+        await settle({ testing: false });
+      } else if (!isOpen()) {
+        const line = document.createElement('div');
+        line.textContent = 'Now rest the mouse on the picture outlined in red, and leave it there.';
+        // The page has scrolled to the picture, past the results.
+        line.style.cssText = 'position: fixed; bottom: 16px; left: 16px; padding: 10px 14px; border-radius: 6px; background: #b00020; color: #fff; font: bold 16px system-ui';
+        document.body.append(line);
+        el.style.outline = '4px solid red';
+        await until(() => popupIn(document).counter, 60000);
+        el.style.outline = '';
+        line.remove();
+      }
+      const before = await until(() => popupIn(document).counter, isOpen() ? 3000 : 0);
+      if (!before) {
+        report(false, 'a real hover opens the popup', 'none showed: is Largitude installed, and on for this site?');
+        return;
+      }
+      const taken = ['s', 'o', 'ArrowRight', 'Escape'].filter((key) => !pressReaches(key));
+      const wheel = new WheelEvent('wheel', { deltaY: NEXT, deltaMode: 0, bubbles: true, cancelable: true, clientX: point.x, clientY: point.y });
+      if (!el.dispatchEvent(wheel)) taken.push('the wheel');
+      await wait(400);
+      let popup = popupIn(document);
+      report(!taken.length && !asked.length && popup.counter === before && !popup.note, 'S, O, →, Escape and the wheel, made up by the page, do nothing', `Largitude took ${taken.join(', ') || 'none'}, asked for ${asked.join(', ') || 'nothing'}, popup ${popup.open ? `at ${popup.counter}, note "${popup.note}"` : 'closed'}`);
+      el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: point.x, clientY: point.y, buttons: 1 }));
+      document.documentElement.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: null }));
+      moveTo(document, 2, 2);
+      await wait(400);
+      popup = popupIn(document);
+      report(popup.counter === before, "a click, moving away and leaving the window, made up by the page, don't close the popup", 'it closed');
+    } finally {
+      if (standalone) {
+        browser.runtime.sendMessage = send;
+        await settle(null);
+        await away(document);
+      }
+    }
+  }
+
+  async function checkAll() {
     for (const card of document.querySelectorAll('.case')) await checkCard(card);
     for (const card of document.querySelectorAll('.case[data-video]')) await checkVideo(card);
     await checkBehavior();
@@ -1340,12 +1399,22 @@
     if (standalone) await checkMotion();
     await checkVideoState();
     await checkDots();
+    if (standalone) await checkFakes();
+  }
+
+  async function run() {
+    const button = document.getElementById('run');
+    button.disabled = true;
+    results.replaceChildren();
+    lines.length = 0;
+    window.largitudeChecks = { done: false, lines };
+    await (believed ? checkAll() : checkFakes());
     const failed = lines.filter((line) => !line.ok).length;
     const summary = document.createElement('div');
     summary.className = failed ? 'fail' : 'pass';
     summary.textContent = failed ? `${failed} of ${lines.length} checks failed.` : `All ${lines.length} checks passed.`;
-    if (failed && !document.querySelector('largitude-popup')) {
-      summary.textContent += ' Largitude never showed a popup here: is the extension installed? (Or add ?standalone to the address.)';
+    if (failed && believed && !document.querySelector('largitude-popup')) {
+      summary.textContent += ' Largitude never showed a popup here: is it loaded as a temporary add-on? The one from Firefox Add-ons ignores these checks. (Or add ?standalone to the address.)';
     }
     results.append(summary);
     window.largitudeChecks = { done: true, failed, lines };

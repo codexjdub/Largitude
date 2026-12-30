@@ -38,6 +38,7 @@
   let delay = DELAY; // the "Wait before showing" setting
   let reverseWheel = false; // the "Reverse the mouse wheel in galleries" setting
   let keysUnder = true; // the "Show keys under the popup" setting
+  let testing = false; // whether this is Largitude's own test page, with Largitude loaded for testing (isReal)
   let pointer = { x: 0, y: 0 };
   let frame = 0; // the animation frame that will look under the pointer
   let hovered = null; // the image or video under the pointer: { el, thumb, thumbSize, urls, videos, streamed, shownSize }
@@ -1871,7 +1872,7 @@
   // swipe and its momentum move one image, not several. Past either end, a new gesture scrolls the page as usual,
   // which closes the popup.
   function onWheel(event) {
-    if (!shown || !gallery || event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+    if (!isReal(event) || !shown || !gallery || event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
     const step = Math.sign(event.deltaY) * (reverseWheel ? -1 : 1);
     if (!step) return;
     if (event.timeStamp - wheelLast > WHEEL_SETTLE) {
@@ -2311,7 +2312,15 @@
     open();
   }
 
+  // Whether `event` is the user's doing. A page can make mouse and key events of its own, which would open the popup
+  // and press S or O in the user's place, saving files and opening tabs. Only the browser can make a trusted one. "Run
+  // checks" works with made ones too, so its page is the one exception (testing, which background.js decides).
+  function isReal(event) {
+    return event.isTrusted || testing;
+  }
+
   function onMove(event) {
+    if (!isReal(event)) return;
     // After ← → have moved on through the page's images, the pointer is over something else, which waits until
     // the mouse moves away: a page scrolling under a still pointer may send moves that go nowhere, and a hand
     // resting on the mouse may nudge it a little.
@@ -2347,7 +2356,7 @@
 
   const passive = { capture: true, passive: true };
   window.addEventListener('mousemove', onMove, passive);
-  window.addEventListener('mousedown', () => hovered && dismiss(), passive);
+  window.addEventListener('mousedown', (event) => isReal(event) && hovered && dismiss(), passive);
   // Scrolling closes the popup when it moves the image: the page scrolling, or a box the image is in. Other boxes
   // scrolling, such as a chat or a ticker, leave it open.
   window.addEventListener(
@@ -2362,13 +2371,13 @@
     },
     passive
   );
-  window.addEventListener('wheel', () => (steering = false), passive);
+  window.addEventListener('wheel', (event) => isReal(event) && (steering = false), passive);
   window.addEventListener('blur', () => (hovered || shown) && hide());
   // The line of keys goes by whether a text box has the focus.
   ['focusin', 'focusout'].forEach((type) => window.addEventListener(type, () => shown && showHint(), passive));
   document.addEventListener('visibilitychange', () => document.hidden && hide());
   // Leaving the window (or entering a frame in it).
-  document.addEventListener('mouseout', (event) => !event.relatedTarget && (hovered || shown) && hide(), passive);
+  document.addEventListener('mouseout', (event) => isReal(event) && !event.relatedTarget && (hovered || shown) && hide(), passive);
   // Escape closes the popup, ← → move through a gallery and on through the page's images, S saves, O opens in a new
   // tab, C copies the image and Shift+C the address, Z shows the actual size, R turns the image, F flips it, I shows
   // details, ? lists the keys, and for a video M turns the sound on or off, Space pauses and ← → go back or on,
@@ -2377,7 +2386,7 @@
   window.addEventListener(
     'keydown',
     (event) => {
-      if (!hovered) return;
+      if (!isReal(event) || !hovered) return;
       if (event.key === 'Escape') {
         if (shown) event.stopPropagation();
         dismiss();
@@ -2413,9 +2422,9 @@
 
   // ---- Settings ----
 
-  // Whether this site is one to leave alone, how long to wait, which way the wheel goes and whether keys show under
-  // the popup, from the background script. With no answer, as when it isn't up yet, Largitude works with the
-  // defaults rather than stay off for good.
+  // Whether this site is one to leave alone, how long to wait, which way the wheel goes, whether keys show under the
+  // popup and whether this is the test page, from the background script. With no answer, as when it isn't up yet,
+  // Largitude works with the defaults rather than stay off for good.
   async function loadSettings(changed) {
     let settings = null;
     try {
@@ -2427,6 +2436,7 @@
     delay = (settings && settings.delay) || DELAY;
     reverseWheel = !!(settings && settings.reverseWheel);
     keysUnder = !(settings && settings.keysUnder === false);
+    testing = !!settings && settings.testing === true;
     if (!enabled) hide();
   }
 

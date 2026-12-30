@@ -58,7 +58,7 @@
 <body>
 <main>
   <h1>Largitude test page</h1>
-  <p class="intro">Each card is one kind of image Largitude should handle, or should leave alone. Hover over the image in a card for a moment: a green <b>FULL</b> image means Largitude found the full-size version, a gray or amber one means it showed a smaller one. <b>Run checks</b> hovers each card for you and lists what happened; click it, then move the mouse off the page (onto the tab bar, say) until it's done, since a real mouse over the page interferes. Open this page through <code>npm run serve</code> (http://127.0.0.1:8766/test/test-page.html) so the frame card works; add <code>?standalone</code> to try it without the extension, in any browser.</p>
+  <p class="intro">Each card is one kind of image Largitude should handle, or should leave alone. Hover over the image in a card for a moment: a green <b>FULL</b> image means Largitude found the full-size version, a gray or amber one means it showed a smaller one. <b>Run checks</b> hovers each card for you and lists what happened; click it, then move the mouse off the page (onto the tab bar, say) until it's done, since a real mouse over the page interferes. Open this page through <code>npm run serve</code>, at http://127.0.0.1:8766/test/test-page.html, with Largitude loaded as a temporary add-on: anywhere else, and in the one from Firefox Add-ons, Largitude ignores the checks' made-up mouse and keys. At http://localhost:8766/test/test-page.html, <b>Run checks</b> checks that it does. Add <code>?standalone</code> to try it without the extension, in any browser.</p>
   <p><button id="run" type="button">Run checks</button></p>
   <div id="results" role="status"></div>
 
@@ -439,13 +439,13 @@
   // ?standalone loads Largitude's content scripts, the ones the manifest lists, into the page itself, with a
   // stand-in for the two extension APIs they use, so the cases can be tried in any browser. Closed shadow roots
   // are out of their reach there. S is answered as saved, without a download. The settings are
-  // window.standaloneSettings, which the checks set, telling the listeners it changed, and the file C copies comes
-  // from window.standaloneImage, which the checks set too.
+  // window.standaloneSettings, which the checks set, telling the listeners it changed, with `testing` on unless they
+  // turn it off, and the file C copies comes from window.standaloneImage, which the checks set too.
   if (new URLSearchParams(location.search).has('standalone')) {
     window.browser = {
       runtime: {
         sendMessage: async (message) => {
-          if (message && message.type === 'settings') return window.standaloneSettings || false;
+          if (message && message.type === 'settings') return { testing: true, ...window.standaloneSettings };
           if (message && message.type === 'image' && window.standaloneImage) return window.standaloneImage(message.url);
           // Nothing is downloaded: S is told it saved under the name it gave.
           // window.standaloneSave, which the checks set, answers in its place.

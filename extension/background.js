@@ -51,6 +51,25 @@ function freshOptions() {
   return nextRead;
 }
 
+// Whether the frame is of Largitude's own test page (npm run serve), in a Largitude loaded as a temporary add-on. Only
+// there does content.js go by mouse and key events the page made itself, which "Run checks" works with: anywhere else,
+// a page could press S and O with them. getSelf needs no permission.
+const isTestPage = (url) => {
+  try {
+    return new URL(url).origin === 'http://127.0.0.1:8766';
+  } catch (err) {
+    return false;
+  }
+};
+async function isTesting(sender) {
+  if (!isTestPage(sender.url) || !sender.tab || !isTestPage(sender.tab.url)) return false;
+  try {
+    return (await browser.management.getSelf()).installType === 'development';
+  } catch (err) {
+    return false;
+  }
+}
+
 async function settingsFor(message, sender) {
   const options = await (message.changed ? freshOptions() : loadOptions());
   const { excluded, hoverDelay, galleryWheelReversed, keysUnderPopup } = options;
@@ -61,6 +80,7 @@ async function settingsFor(message, sender) {
     delay: hoverDelayOf(hoverDelay),
     reverseWheel: !!galleryWheelReversed,
     keysUnder: !!keysUnderPopup,
+    testing: await isTesting(sender),
   };
 }
 

@@ -22,8 +22,8 @@ function event() {
 
 // The background script, started with `sync` and `local` stored. `fetched` gives the file at an address, as
 // { type, body }; `download` stands in for downloads.download, and `ends` for how each download turns out, by its id:
-// changes to a finished one, or false for one that goes on.
-function start({ sync = {}, local = {}, fetched = {}, download = async () => {}, ends = {} } = {}) {
+// changes to a finished one, or false for one that goes on. `installType` is how Largitude was installed.
+function start({ sync = {}, local = {}, fetched = {}, download = async () => {}, ends = {}, installType = 'normal' } = {}) {
   const onChanged = event();
   const reads = [];
   const area = (name, items) => ({
@@ -60,6 +60,7 @@ function start({ sync = {}, local = {}, fetched = {}, download = async () => {},
       onInstalled: event(),
       openOptionsPage: async () => settingsOpened.push(true),
     },
+    management: { getSelf: async () => ({ id: 'largitude@test', installType }) },
     menus: { onClicked: event(), create: (item) => menus.push(item) },
     action: {
       onClicked: event(),
@@ -140,7 +141,7 @@ test('settings from before 0.8.0 move to the synced storage, after any another c
   });
   await tick();
   const settings = await bg.send({ type: 'settings' }, { url: 'https://example.com/', tab: tab('https://example.com/') });
-  assert.deepEqual(plain(settings), { excluded: true, delay: 700, reverseWheel: false, keysUnder: true });
+  assert.deepEqual(plain(settings), { excluded: true, delay: 700, reverseWheel: false, keysUnder: true, testing: false });
   assert.equal(bg.browser.storage.sync.items['site:synced.example'], 0);
   assert.equal(bg.browser.storage.sync.items['site:example.com'], 1);
   assert.deepEqual(plain(bg.browser.storage.local.items), {});
@@ -153,10 +154,50 @@ test("a frame's settings: left alone by its own address or its tab's, and read o
   assert.equal((await frame('https://ads.example/', 'https://news.example/today')).excluded, true);
   assert.equal((await frame('https://news.example/embed', 'https://blog.example/')).excluded, true);
   const other = await frame('https://blog.example/', 'https://blog.example/');
-  assert.deepEqual(plain(other), { excluded: false, delay: 100, reverseWheel: false, keysUnder: true });
+  assert.deepEqual(plain(other), { excluded: false, delay: 100, reverseWheel: false, keysUnder: true, testing: false });
   const reads = bg.reads.filter((name) => name === 'sync').length;
   await frame('https://blog.example/2', 'https://blog.example/2');
   assert.equal(bg.reads.filter((name) => name === 'sync').length, reads);
+});
+
+test('only the test page, in a Largitude loaded for testing, may use mouse and key events of its own', async () => {
+  const page = 'http://127.0.0.1:8766/test/test-page.html';
+  const testing = async (bg, url, top = url) => (await bg.send({ type: 'settings' }, { url, tab: tab(top) })).testing;
+  const loaded = start({ installType: 'development' });
+  await tick();
+  assert.equal(await testing(loaded, page), true);
+  assert.equal(await testing(loaded, 'http://127.0.0.1:8766/test/frame.html', page), true);
+  // Any other site, port or scheme, and addresses that only look like it.
+  for (const url of [
+    'https://example.com/',
+    'http://localhost:8766/test/test-page.html',
+    'http://127.0.0.1/test/test-page.html',
+    'http://127.0.0.1:87660/',
+    'https://127.0.0.1:8766/test/test-page.html',
+    'http://127.0.0.1:8766@example.com/',
+    'http://127.0.0.1:8766.example.com/',
+    'https://example.com/?http://127.0.0.1:8766/',
+    'about:blank',
+    '',
+    undefined,
+  ]) {
+    assert.equal(await testing(loaded, url), false, String(url));
+  }
+  // The test page in another site's frame, or another site in a frame of the test page's.
+  assert.equal(await testing(loaded, page, 'https://example.com/'), false);
+  assert.equal(await testing(loaded, 'https://example.com/', page), false);
+  assert.equal((await loaded.send({ type: 'settings' }, { url: page })).testing, false);
+  // Installed any other way, the test page is a page like the others.
+  for (const installType of ['normal', 'sideload', 'admin', 'other']) {
+    assert.equal(await testing(start({ installType }), page), false, installType);
+  }
+  // Nor when Firefox doesn't say.
+  loaded.browser.management.getSelf = async () => {
+    throw new Error('no answer');
+  };
+  assert.equal(await testing(loaded, page), false);
+  delete loaded.browser.management;
+  assert.equal(await testing(loaded, page), false);
 });
 
 test('frames that hear the settings changed get them as changed, even before the background script hears it', async () => {

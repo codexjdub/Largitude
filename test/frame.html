@@ -13,7 +13,8 @@
   <script>
     // With ?standalone, as on the test page: Largitude's content scripts loaded into the frame itself.
     if (new URLSearchParams(location.search).has('standalone')) {
-      window.browser = { runtime: { sendMessage: async () => false }, storage: { onChanged: { addListener() {} } } };
+      const sendMessage = async (message) => message.type === 'settings' && { testing: true };
+      window.browser = { runtime: { sendMessage }, storage: { onChanged: { addListener() {} } } };
       fetch('../extension/manifest.json')
         .then((response) => response.json())
         .then((manifest) => {
