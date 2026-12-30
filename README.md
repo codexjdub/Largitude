@@ -18,7 +18,7 @@ Rest the mouse on a thumbnail, a picture in a post, or a link to an image or vid
 - **Loads early**: the full-size image starts loading while you're still resting on the thumbnail, so it's often ready the moment the popup opens.
 - **Forgiving edges**: slipping just off the edge of a thumbnail doesn't close the popup.
 - **Carries over along a row**: once a popup is open, moving straight on to another image of about the same size changes the popup to it almost at once, without closing it. It opens on the side away from where you're heading, so it doesn't cover the thumbnails ahead, and the next thumbnail along starts loading before you reach it.
-- **Size at a glance**: for a moment, a corner says how big the image is and how much bigger than the thumbnail. If the image is slow to load, the corner says it's loading first.
+- **Size at a glance**: for a moment, a corner says how big the image is and how much bigger than the thumbnail. If the image is slow to load, the corner says it's loading first; a GIF plays as it arrives. A popup too small for these says them in the line underneath.
 - **Transparent images** show a checkerboard through their transparent parts.
 
 ### What it shows
@@ -47,7 +47,7 @@ Rest the mouse on a thumbnail, a picture in a post, or a link to an image or vid
 
 ### Saving and copying
 
-- **Save** with S: Firefox saves the full-size image or video, with a proper file name even where the site's address gives a poor one (Reddit's videos and YouTube's stills, named after their size there, and Bluesky's images, whose address hides the file type). For one you've already saved, it says so, and S again saves a copy. In a private window, the download stays private.
+- **Save** with S: Firefox saves the full-size image or video, with a proper file name even where the site's address gives a poor one (Reddit's videos and YouTube's stills, named after their size there, and Bluesky's images, whose address hides the file type). It says "Saving…" until the file is saved, then its name, or that it failed. For one you've already saved, it says so, and S again saves a copy. In a private window, the download stays private.
 - **Open** it in a new tab with O.
 - **Copy** the image with C, on https pages, where Firefox allows it, or its address with Shift+C, anywhere.
 
@@ -62,7 +62,7 @@ Rest the mouse on a thumbnail, a picture in a post, or a link to an image or vid
 - The mouse goes right through the popup, and it stays inside the window.
 - Scrolling the page closes it. Other boxes scrolling, such as a chat, leave it open.
 - After you close it with Escape or a click, it stays closed until you move off the image and back.
-- Its keys don't reach the page, so they can't close a dialog or set off the site's own shortcuts, and keys you type into a text box go to the text box.
+- Its keys don't reach the page, so they can't close a dialog or set off the site's own shortcuts, and keys you type into a text box go to the text box; the line under the popup then says to click outside it.
 
 ### Motion
 
@@ -124,7 +124,7 @@ A line under the popup shows a few of the keys for what it shows, such as M and 
 
 To turn Largitude off on a site, click its button in the toolbar while you're on that site: the button then shows "off" there and turns gray. Click it again to turn Largitude back on. Firefox puts the button in the Extensions menu (the puzzle piece) at first; pin it to the toolbar to see it.
 
-Largitude's settings are on its page in Firefox's **Add-ons and themes** (`about:addons`):
+For Largitude's settings, right-click its button and choose **Largitude settings**. They're also on its page in Firefox's **Add-ons and themes** (`about:addons`):
 
 - **Sites to leave alone**: one per line, such as `example.com` or a page's address copied from the address bar. Largitude does nothing there, subdomains included. The toolbar button adds sites here and takes them off.
 - **Wait before showing**: how long the mouse rests on an image before the popup opens. Short, Normal or Long. Once the mouse has stopped on the image, a little over half of it is enough.
@@ -148,7 +148,7 @@ Largitude collects no data and sends nothing anywhere. It only loads the images 
 Firefox asks for two permissions when you install it:
 
 - **Access your data for all websites**, to find the image under the mouse and show the popup on any page.
-- **Download files and read and modify the browser's download history**, so that S can save the image or video the popup shows. Largitude only starts downloads; it doesn't read your download history.
+- **Download files and read and modify the browser's download history**, so that S can save the image or video the popup shows. Largitude only starts downloads and checks how its own ended; it doesn't look at the rest of your download history.
 
 ## Feedback
 

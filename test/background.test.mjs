@@ -16,12 +16,14 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
 // An event's listeners, and a way to call them.
 function event() {
   const listeners = [];
-  return { listeners, addListener: (listener) => listeners.push(listener), fire: (...args) => listeners.map((listener) => listener(...args)) };
+  const removeListener = (listener) => listeners.splice(listeners.indexOf(listener), 1);
+  return { listeners, addListener: (listener) => listeners.push(listener), removeListener, fire: (...args) => listeners.map((listener) => listener(...args)) };
 }
 
 // The background script, started with `sync` and `local` stored. `fetched` gives the file at an address, as
-// { type, body }; `download` stands in for downloads.download.
-function start({ sync = {}, local = {}, fetched = {}, download = async () => 1 } = {}) {
+// { type, body }; `download` stands in for downloads.download, and `ends` for how each download turns out, by its id:
+// changes to a finished one, or false for one that goes on.
+function start({ sync = {}, local = {}, fetched = {}, download = async () => {}, ends = {} } = {}) {
   const onChanged = event();
   const reads = [];
   const area = (name, items) => ({
@@ -44,11 +46,21 @@ function start({ sync = {}, local = {}, fetched = {}, download = async () => 1 }
   const titles = {};
   const icons = {};
   const downloads = [];
+  const items = {};
+  const menus = [];
+  const settingsOpened = [];
   const opened = [];
   const fetches = [];
   const browser = {
     storage: { sync: area('sync', sync), local: area('local', local), onChanged },
-    runtime: { onMessage: event(), onStartup: event(), onInstalled: event() },
+    runtime: {
+      id: 'largitude@test',
+      onMessage: event(),
+      onStartup: event(),
+      onInstalled: event(),
+      openOptionsPage: async () => settingsOpened.push(true),
+    },
+    menus: { onClicked: event(), create: (item) => menus.push(item) },
     action: {
       onClicked: event(),
       setBadgeBackgroundColor: async () => {},
@@ -62,14 +74,25 @@ function start({ sync = {}, local = {}, fetched = {}, download = async () => 1 }
     downloads: {
       download: async (options) => {
         downloads.push({ ...options });
-        return download(options);
+        await download(options);
+        const id = downloads.length;
+        const done = { state: 'complete', filename: '/Users/me/Downloads/' + (options.filename || 'named-by-firefox.png') };
+        items[id] = { id, byExtensionId: 'largitude@test', state: 'in_progress', ...(ends[id] === false ? {} : { ...done, ...ends[id] }) };
+        return id;
       },
+      search: async ({ id }) => (items[id] ? [{ ...items[id] }] : []),
+      onChanged: event(),
     },
   };
-  // Long timers, such as the minute a file's own address is kept, don't hold the tests up.
+  // Long timers, such as the minute a file's own address is kept, don't hold the tests up; `waits` has them, to end
+  // one early.
+  const waits = [];
   const timer = (fn, ms, ...args) => {
     const id = setTimeout(fn, ms, ...args);
-    if (ms >= 1000) id.unref();
+    if (ms >= 1000) {
+      id.unref();
+      waits.push(() => fn(...args));
+    }
     return id;
   };
   const context = vm.createContext({
@@ -90,7 +113,13 @@ function start({ sync = {}, local = {}, fetched = {}, download = async () => 1 }
   });
   for (const [file, code] of files) vm.runInContext(code, context, { filename: file });
   const send = (message, sender = {}) => browser.runtime.onMessage.listeners[0](message, sender);
-  return { browser, context, reads, badges, titles, icons, downloads, opened, fetches, send };
+  // S, as the popup does it: asked to save, and then how it ended, until it has.
+  const saved = async (message, sender) => {
+    let answer = await send({ type: 'save', ...message }, sender);
+    while (answer.result === 'saving') answer = await send({ type: 'saveEnd', id: answer.id }, sender);
+    return plain(answer);
+  };
+  return { browser, context, reads, badges, titles, icons, downloads, items, waits, menus, settingsOpened, opened, fetches, send, saved };
 }
 
 const tab = (url, more = {}) => ({ id: 7, index: 2, windowId: 1, url, incognito: false, ...more });
@@ -180,7 +209,7 @@ test('the toolbar button turns Largitude off on a site, and back on, and says wh
 test('S saves the file under its name, with the type the server gives when the name has none', async () => {
   const bg = start({ fetched: { 'https://lh3.googleusercontent.com/AbCd=s0': { type: 'image/webp' } } });
   const sender = { tab: tab('https://example.com/', { incognito: true }) };
-  const saved = (message) => bg.send({ type: 'save', ...message }, sender).then(plain);
+  const saved = (message) => bg.saved(message, sender);
   assert.deepEqual(await saved({ url: 'https://i.redd.it/abc.png', filename: 'abc.png' }), { result: 'saved', name: 'abc.png' });
   // The answer has the name it was saved under, for the popup's note.
   assert.deepEqual(await saved({ url: 'https://lh3.googleusercontent.com/AbCd=s0', filename: 'AbCd=s0' }), { result: 'saved', name: 'AbCd=s0.webp' });
@@ -202,15 +231,62 @@ test('S: a name Firefox refuses leaves the name to Firefox; a canceled save is n
     download: async (options) => {
       if (options.filename === 'shortcut.url') throw new Error('filename must not contain illegal characters');
       if (options.filename === 'ask.jpg') throw new Error('Download canceled by the user');
-      return 1;
     },
   });
-  const saved = (message) => bg.send({ type: 'save', ...message }, {}).then(plain);
-  // Named by Firefox, so the answer has no name.
-  assert.deepEqual(await saved({ url: 'https://example.com/shortcut.url', filename: 'shortcut.url' }), { result: 'saved', name: '' });
+  const saved = (message) => bg.saved(message, {});
+  // Named by Firefox, whose name the answer has.
+  assert.deepEqual(await saved({ url: 'https://example.com/shortcut.url', filename: 'shortcut.url' }), { result: 'saved', name: 'named-by-firefox.png' });
   assert.deepEqual(bg.downloads.map((download) => download.filename), ['shortcut.url', undefined]);
   assert.equal((await saved({ url: 'https://example.com/ask.jpg', filename: 'ask.jpg' })).result, 'canceled');
   assert.equal((await saved({ url: 'javascript:alert(1)', filename: 'x.png' })).result, 'failed');
+});
+
+test('S says how the download ended, not that it started', async () => {
+  const bg = start({
+    ends: {
+      1: { filename: 'C:\\Users\\me\\Downloads\\photo(1).png' },
+      2: { state: 'interrupted', error: 'NETWORK_FAILED' },
+      3: { state: 'interrupted', error: 'USER_CANCELED' },
+      4: { state: 'interrupted', paused: true, error: 'USER_CANCELED' },
+      5: { byExtensionId: 'another@test' },
+      6: false,
+    },
+  });
+  const save = () => bg.saved({ url: 'https://example.com/photo.png', filename: 'photo.png' }, {});
+  // Under the name Firefox gave it, where there was a photo.png already.
+  assert.deepEqual(await save(), { result: 'saved', name: 'photo(1).png' });
+  assert.deepEqual(await save(), { result: 'failed' });
+  assert.deepEqual(await save(), { result: 'canceled' });
+  assert.deepEqual(await save(), { result: 'canceled' });
+  // Only Largitude's own downloads are told about.
+  assert.deepEqual(await save(), { result: 'unknown' });
+  // One still going: the answer waits for it, through changes that aren't its end or are another download's.
+  const { id } = await bg.send({ type: 'save', url: 'https://example.com/film.mp4', filename: 'film.mp4' }, {});
+  let answer = null;
+  const asked = bg.send({ type: 'saveEnd', id }).then((value) => (answer = plain(value)));
+  const changed = bg.browser.downloads.onChanged;
+  changed.fire({ id, totalBytes: { current: 1000 } });
+  changed.fire({ id: 1, state: { current: 'complete' } });
+  await tick(10);
+  assert.equal(answer, null);
+  // After a while it says so, to be asked again, before Firefox would stop the script.
+  bg.waits.at(-1)();
+  await asked;
+  assert.deepEqual(answer, { result: 'saving', id });
+  const again = bg.send({ type: 'saveEnd', id });
+  await tick();
+  Object.assign(bg.items[id], { state: 'complete', filename: '/Users/me/Downloads/film.mp4' });
+  changed.fire({ id, state: { current: 'complete' } });
+  assert.deepEqual(plain(await again), { result: 'saved', name: 'film.mp4' });
+  assert.equal(changed.listeners.length, 0);
+});
+
+test("the toolbar button's menu opens the settings", async () => {
+  const bg = start();
+  bg.browser.runtime.onInstalled.fire({ reason: 'install' });
+  assert.deepEqual(plain(bg.menus), [{ id: 'settings', title: 'Largitude settings', contexts: ['action'] }]);
+  bg.browser.menus.onClicked.fire({ menuItemId: 'settings' });
+  assert.equal(bg.settingsOpened.length, 1);
 });
 
 test("S and O: the page's own data: and blob: files, which the content script sends, are saved and opened", async () => {
@@ -218,7 +294,7 @@ test("S and O: the page's own data: and blob: files, which the content script se
   const bytes = vm.runInContext('new Uint8Array([137, 80, 78, 71]).buffer', bg.context);
   const file = { type: 'image/png', bytes };
   const sender = { tab: tab('https://chat.example/') };
-  assert.deepEqual(plain(await bg.send({ type: 'save', url: 'blob:https://chat.example/1234', filename: '', file }, sender)), { result: 'saved', name: 'image.png' });
+  assert.deepEqual(await bg.saved({ url: 'blob:https://chat.example/1234', filename: '', file }, sender), { result: 'saved', name: 'image.png' });
   assert.match(bg.downloads[0].url, /^blob:/);
   assert.equal(bg.downloads[0].filename, 'image.png');
   assert.equal(await bg.send({ type: 'open', url: 'data:image/png;base64,iVBORw0KGgo=', file }, sender), true);

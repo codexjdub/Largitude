@@ -448,6 +448,8 @@
           if (message && message.type === 'settings') return window.standaloneSettings || false;
           if (message && message.type === 'image' && window.standaloneImage) return window.standaloneImage(message.url);
           // Nothing is downloaded: S is told it saved under the name it gave.
+          // window.standaloneSave, which the checks set, answers in its place.
+          if (message && /^save/.test(message.type) && window.standaloneSave) return window.standaloneSave(message);
           if (message && message.type === 'save') return { result: 'saved', name: message.filename || 'image.png' };
           return false;
         },

@@ -1,6 +1,6 @@
 // Largitude's background script: gives each frame the settings that apply to it, saves the image the popup
 // shows when the user presses S, opens it in a tab for O or fetches it for C where the popup can't read it, and
-// runs the toolbar button.
+// runs the toolbar button and its menu.
 //
 // isExcluded, pageHostOf, listWithSite, listWithoutSite, hoverDelayOf, hasMediaExtension and withExtension come
 // from helpers.js; DEFAULT_OPTIONS, readOptions, optionsFrom and saveOptions from settings.js, both loaded first.
@@ -92,32 +92,60 @@ async function typeAt(url) {
 // S: the image or video, at its address, or the file the content script sent for an address of the page's own.
 // Firefox's own setting decides whether to ask where to save. A private window's download stays private. A name
 // without a type, as Google's photo=s0, gets the one the server gives. Firefox refuses a name it would have to
-// change, such as one ending in .url, and then the file is saved under the name Firefox gives it. The answer is
-// { result: 'saved', 'canceled' or 'failed', name }, the name the file was asked to have, '' if Firefox named it.
+// change, such as one ending in .url, and then the file is saved under the name Firefox gives it. Firefox answers
+// once the download has started, so this does too: { result: 'saving', id }, for endOf below, or 'canceled' or
+// 'failed'.
 async function save(message, sender) {
   const own = isWebAddress(message.url) ? '' : ownAddress(message.file);
-  if (!own && !isWebAddress(message.url)) return { result: 'failed', name: '' };
+  if (!own && !isWebAddress(message.url)) return { result: 'failed' };
   const download = { url: own || message.url, conflictAction: 'uniquify', incognito: !!(sender.tab && sender.tab.incognito) };
   let name = typeof message.filename === 'string' ? message.filename : '';
   if (own) name = withExtension(/^video\//i.test(String(message.file.type)) ? 'video' : 'image', message.file.type);
   else if (name && !hasMediaExtension(name)) name = withExtension(name, await typeAt(message.url));
   if (name) download.filename = name;
   try {
+    let id;
     try {
-      await browser.downloads.download(download);
+      id = await browser.downloads.download(download);
     } catch (err) {
       if (!download.filename || /cancel/i.test(String(err && err.message))) throw err;
       delete download.filename;
-      await browser.downloads.download(download);
+      id = await browser.downloads.download(download);
     }
-    return { result: 'saved', name: download.filename || '' };
+    return { result: 'saving', id };
   } catch (err) {
-    return { result: /cancel/i.test(String(err && err.message)) ? 'canceled' : 'failed', name: '' };
+    return { result: /cancel/i.test(String(err && err.message)) ? 'canceled' : 'failed' };
   } finally {
     // The download has read the file by the time it's finished; Firefox lets go of its own address with this
     // script anyway.
     if (own) setTimeout(() => URL.revokeObjectURL(own), 60000);
   }
+}
+
+// How the download `id`, one of Largitude's own, ended: { result: 'saved', name }, with the name Firefox gave the
+// file, 'canceled', which a paused one counts as too, 'failed', or 'unknown' for one no longer in Firefox's list. One
+// still going after a while is answered 'saving', to be asked about again: Firefox stops a background script after
+// half a minute without an event, however long it's waiting for something.
+const END_WAIT = 20000;
+function endOf(id) {
+  return new Promise((resolve) => {
+    const done = (answer) => {
+      clearTimeout(timer);
+      browser.downloads.onChanged.removeListener(onChanged);
+      resolve(answer);
+    };
+    const look = async () => {
+      const items = await browser.downloads.search({ id }).catch(() => []);
+      const item = items.find((found) => found.byExtensionId === browser.runtime.id);
+      if (!item) done({ result: 'unknown' });
+      else if (item.state === 'complete') done({ result: 'saved', name: item.filename.split(/[/\\]/).pop() });
+      else if (item.state === 'interrupted') done({ result: item.paused || /^USER_/.test(item.error || '') ? 'canceled' : 'failed' });
+    };
+    const onChanged = (change) => change.id === id && change.state && look();
+    const timer = setTimeout(done, END_WAIT, { result: 'saving', id });
+    browser.downloads.onChanged.addListener(onChanged);
+    look();
+  });
 }
 
 // O: the image or video in a new tab, right after the one it's on, in the same window: at its address, or the file
@@ -153,6 +181,7 @@ async function imageFile(message) {
 browser.runtime.onMessage.addListener((message, sender) => {
   if (message && message.type === 'settings') return settingsFor(message, sender);
   if (message && message.type === 'save') return save(message, sender);
+  if (message && message.type === 'saveEnd') return endOf(message.id);
   if (message && message.type === 'open') return openTab(message, sender);
   if (message && message.type === 'image') return imageFile(message);
   return undefined;
@@ -209,6 +238,14 @@ browser.storage.onChanged.addListener((changes, area) => {
   if (area !== 'sync') return;
   reading = null;
   showAllStates();
+});
+// Right-clicking the button offers the settings. Firefox keeps the item from then on, and says so when it's there
+// already, as after an update of Firefox.
+browser.runtime.onInstalled.addListener(() => {
+  browser.menus.create({ id: 'settings', title: 'Largitude settings', contexts: ['action'] }, () => void browser.runtime.lastError);
+});
+browser.menus.onClicked.addListener((info) => {
+  if (info.menuItemId === 'settings') browser.runtime.openOptionsPage();
 });
 browser.runtime.onStartup.addListener(showAllStates);
 browser.runtime.onInstalled.addListener(showAllStates);

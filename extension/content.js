@@ -31,6 +31,7 @@
   const FAST_PASS = 0.6; // px per ms: moving faster, the pointer is passing over images, not stopping at one
   const SETTLE_SHARE = 0.6; // share of the wait that's enough once the pointer has stopped on the image
   const LOAD_SHARE = 0.3; // share of the wait after which the image starts loading
+  const SAVING_NOTE = 600000; // ms "Saving…" may stay, until it's saved
   const LOADING_AFTER = 500; // ms what the popup shows may go on loading before a corner says so
 
   let enabled = false;
@@ -542,6 +543,9 @@
   let current = null; // what the popup shows: the hovered image or video, or one of its gallery's
   let sizeTag = null; // in the corner, that the image is still loading, and its size for a moment once it has
   let sizeTagTimer = 0;
+  let tagLoading = false; // whether the corner, or the line under the popup, says that it's loading
+  let aside = null; // in the place of the line of keys, what a small popup has no room to say
+  let asideHas = ''; // what it's saying: the corner's words ('tag') or a note ('note')
   let sizeDue = false; // whether the corner gives the size once what's shown has loaded
   let loadingTimer = 0;
   let infoPanel = null; // I's details about the image or video shown, over the popup
@@ -553,6 +557,7 @@
   const savedNames = new Map(); // the files S saved from this page, by address, with the names they were saved under
   let saveAgain = ''; // the address S was just told was saved already, which S again saves another copy of
   let saveAgainTimer = 0;
+  const saving = new Set(); // the addresses S is saving, until Firefox has them
 
   const make = (tag) => document.createElement(tag);
   const setStyles = (el, styles, important) =>
@@ -673,9 +678,6 @@
       color: '#fff',
       font: '600 13px/18px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
       'white-space': 'nowrap',
-      'max-width': 'calc(100% - 44px)',
-      overflow: 'hidden',
-      'text-overflow': 'ellipsis',
       display: 'none',
     });
     // In a video's top left corner, whether its sound is off and whether it's paused, as icons.
@@ -728,18 +730,7 @@
       transition: `opacity ${FADE * 2}ms ease-out`,
       display: 'none',
     });
-    const ring = make('i');
-    setStyles(ring, {
-      width: '10px',
-      height: '10px',
-      'box-sizing': 'border-box',
-      border: '2px solid rgba(255, 255, 255, 0.3)',
-      'border-top-color': '#fff',
-      'border-radius': '50%',
-      display: 'none',
-    });
-    spin(ring);
-    sizeTag.append(ring, make('span'));
+    sizeTag.append(smallRing(), make('span'));
     // For a tall image shown wide, which part of it is in view: a thin bar along the right edge.
     tallBar = make('div');
     setStyles(tallBar, {
@@ -754,13 +745,11 @@
     });
     stage.append(thumbImg, spinner, counter, progress, videoState, dots, sizeTag, tallBar, toast);
     // Centered under the popup.
-    hint = make('div');
-    setStyles(hint, {
+    const LINE = {
       position: 'absolute',
       top: `calc(100% + ${HINT_GAP}px)`,
       left: '50%',
       transform: 'translateX(-50%)',
-      gap: '10px',
       padding: '4px 12px',
       'border-radius': '13px',
       background: 'rgba(0, 0, 0, 0.75)',
@@ -769,7 +758,23 @@
       font: `12px/18px ${FONT}`,
       'white-space': 'nowrap',
       display: 'none',
+    };
+    hint = make('div');
+    setStyles(hint, { ...LINE, gap: '10px' });
+    // The size, that it's loading or a note, where the popup is too small for them: the keys come back after.
+    aside = make('div');
+    setStyles(aside, {
+      ...LINE,
+      gap: '7px',
+      'align-items': 'center',
+      'max-width': 'calc(100vw - 40px)',
+      'font-weight': '600',
+      'font-variant-numeric': 'tabular-nums',
+      transition: `opacity ${FADE * 2}ms ease-out`,
     });
+    const words = make('span');
+    setStyles(words, { overflow: 'hidden', 'text-overflow': 'ellipsis' });
+    aside.append(smallRing(), words);
     // Centered on the popup, and larger than a small one.
     const PANEL = {
       position: 'absolute',
@@ -819,7 +824,24 @@
     // I's details, each a name and what it is, filled in as it opens.
     infoPanel = make('div');
     setStyles(infoPanel, { ...PANEL, gap: '4px 14px' });
-    shadow.append(stage, hint, keysPanel, infoPanel);
+    shadow.append(stage, hint, keysPanel, infoPanel, aside);
+  }
+
+  // The ring beside "Loading".
+  function smallRing() {
+    const ring = make('i');
+    setStyles(ring, {
+      flex: 'none',
+      width: '10px',
+      height: '10px',
+      'box-sizing': 'border-box',
+      border: '2px solid rgba(255, 255, 255, 0.3)',
+      'border-top-color': '#fff',
+      'border-radius': '50%',
+      display: 'none',
+    });
+    spin(ring);
+    return ring;
   }
 
   function spin(ring) {
@@ -875,16 +897,45 @@
     return span;
   }
 
+  // A short note at the bottom of the popup, or under one too small for it.
   function note(text, ms = 1500) {
     if (!shown) return;
+    hideNote();
     toast.textContent = text;
     toast.style.display = 'block';
     // Above a gallery's dots.
     toast.style.bottom = dots.style.display === 'none' ? '10px' : '30px';
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
+    if (toast.offsetWidth > hostBox.width - 16) {
       toast.style.display = 'none';
-    }, ms);
+      sayUnder('note', text);
+    }
+    toastTimer = setTimeout(hideNote, ms);
+  }
+
+  function hideNote() {
+    clearTimeout(toastTimer);
+    toast.style.display = 'none';
+    stopSaying('note');
+  }
+
+  // Says `text` in the place of the line of keys, which comes back after (stopSaying): `what` a small popup has no
+  // room for, the corner's words ('tag') or a note ('note').
+  function sayUnder(what, text, loading = false) {
+    asideHas = what;
+    const [ring, words] = aside.children;
+    ring.style.display = loading ? 'block' : 'none';
+    words.textContent = text;
+    aside.style.opacity = '1';
+    aside.style.display = 'flex';
+    hint.style.opacity = '0';
+    keepInWindow(aside);
+  }
+
+  function stopSaying(what) {
+    if (asideHas !== what) return;
+    asideHas = '';
+    aside.style.display = 'none';
+    hint.style.opacity = '';
   }
 
   // Lights up the keycap for `key` (as the keycaps name it: "S", "← →") in the line of keys and the panel of keys,
@@ -933,6 +984,7 @@
     host.style.setProperty('opacity', '1', 'important');
     host.style.setProperty('transform', 'none', 'important');
     if (hint.style.display !== 'none') keepInWindow(hint);
+    if (asideHas) keepInWindow(aside);
     if (keysOpen) keepInWindow(keysPanel);
     if (infoOpen) keepInWindow(infoPanel);
   }
@@ -945,15 +997,15 @@
     host.style.setProperty('transition', TRANSITION, 'important');
   }
 
-  // The popup, placed already, moving into place from `transform`. The line of keys under it stays out of sight
-  // meanwhile, rather than turn or flip with it.
+  // The popup, placed already, moving into place from `transform`. The line under it stays out of sight meanwhile,
+  // rather than turn or flip with it.
   function settleFrom(transform) {
     if (!MOTION) return;
     startAt(transform);
     host.style.setProperty('transform', 'none', 'important');
-    hint.style.visibility = 'hidden';
+    hint.style.visibility = aside.style.visibility = 'hidden';
     clearTimeout(hintTimer);
-    hintTimer = setTimeout(() => (hint.style.visibility = ''), MOTION);
+    hintTimer = setTimeout(() => (hint.style.visibility = aside.style.visibility = ''), MOTION);
   }
 
   // `el`'s place on the screen, or null for one gone from the page or out of sight.
@@ -972,7 +1024,7 @@
     const view = viewport();
     const [width, height] = [el.offsetWidth, el.offsetHeight];
     const left = hostBox.left + (hostBox.width - width) / 2;
-    const top = el === hint ? hostBox.top + hostBox.height + HINT_GAP : hostBox.top + (hostBox.height - height) / 2;
+    const top = el === hint || el === aside ? hostBox.top + hostBox.height + HINT_GAP : hostBox.top + (hostBox.height - height) / 2;
     const shift = (start, end, room) => Math.max(8 - start, Math.min(0, room - 8 - end));
     el.style.marginLeft = shift(left, left + width, view.width) + 'px';
     el.style.marginTop = shift(top, top + height, view.height) + 'px';
@@ -983,6 +1035,15 @@
   function showHint() {
     if (!keysUnder || actualSize || !full) {
       hint.style.display = 'none';
+      return;
+    }
+    // Keys typed in a text box go to it, so none are offered until the focus is elsewhere.
+    const box = typingIn();
+    if (box) {
+      const choice = box.localName === 'select' || /^(?:button|checkbox|color|file|image|radio|range|reset|submit)$/.test(box.type);
+      hint.replaceChildren(label(`Click outside the ${choice ? 'field' : 'text box'} for keys`));
+      hint.style.display = 'flex';
+      keepInWindow(hint);
       return;
     }
     // C only where it can copy the image, on https pages.
@@ -1068,7 +1129,12 @@
     }
     if (media !== full) return;
     doneLoading(media);
-    if (!isStoodInFor(media)) return;
+    // Its file's size is known now.
+    if (infoOpen) showInfo();
+    if (!isStoodInFor(media)) {
+      thumbImg.style.display = 'none';
+      return;
+    }
     media.style.visibility = '';
     const fade = media.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE, easing: 'ease-out' });
     fade.onfinish = () => media === full && (thumbImg.style.display = 'none');
@@ -1127,7 +1193,8 @@
     if (!video && !media.complete && canStandIn(item, media)) {
       thumbImg.src = item.thumb;
       setStyles(thumbImg, { ...FILL, 'object-fit': 'cover' });
-      media.style.visibility = 'hidden';
+      // A GIF plays as it arrives instead, over the thumbnail.
+      if (kindOfFile(media.src) !== 'GIF') media.style.visibility = 'hidden';
     } else {
       thumbImg.removeAttribute('src');
       thumbImg.style.display = 'none';
@@ -1245,7 +1312,7 @@
     if (media !== full) return;
     clearTimeout(loadingTimer);
     sizeDue = false;
-    if (sizeTag && sizeTag.firstChild.style.display !== 'none') hideTag();
+    if (tagLoading) hideTag();
   }
 
   // The image's size, and how much bigger than the thumbnail, for a moment.
@@ -1254,7 +1321,7 @@
     const natural = sizeOf(full);
     showTag(sizeLabel(natural, sizeFactor(natural, current.thumbSize, current.shownSize, devicePixelRatio || 1)));
     sizeTagTimer = setTimeout(() => {
-      sizeTag.style.opacity = '0';
+      (asideHas === 'tag' ? aside : sizeTag).style.opacity = '0';
       sizeTagTimer = setTimeout(hideTag, FADE * 2);
     }, 1600);
   }
@@ -1264,23 +1331,34 @@
   function showTag(text, loading = false) {
     clearTimeout(sizeTagTimer);
     if (spinner.style.display !== 'none') return;
+    tagLoading = loading;
     const [ring, words] = sizeTag.children;
     ring.style.display = loading ? 'block' : 'none';
     words.textContent = text;
-    placeTag();
     sizeTag.style.opacity = '1';
     sizeTag.style.display = 'flex';
+    placeTag();
   }
 
-  // Beside a video's icons, when there are any.
+  // Beside a video's icons, when there are any. With no room for it there, short of a gallery's counter, it goes
+  // under the popup, unless a note is there.
   function placeTag() {
     sizeTag.style.left = videoState.style.display === 'none' ? '8px' : 8 + videoState.offsetWidth + 6 + 'px';
+    if (sizeTag.style.display === 'none') return;
+    const room = hostBox.width - (counter.style.display === 'none' ? 8 : counter.offsetWidth + 14);
+    if (sizeTag.offsetLeft + sizeTag.offsetWidth <= room) {
+      stopSaying('tag');
+      return;
+    }
+    sizeTag.style.display = 'none';
+    if (asideHas !== 'note') sayUnder('tag', sizeTag.lastChild.textContent, tagLoading);
   }
 
   function hideTag() {
     clearTimeout(sizeTagTimer);
+    tagLoading = false;
     sizeTag.style.display = 'none';
-    sizeTag.firstChild.style.display = 'none';
+    stopSaying('tag');
   }
 
   // The popup's box with the checkerboard behind an image, or plain and dark.
@@ -1462,9 +1540,8 @@
     tallBar.style.display = 'none';
     infoPanel.style.display = 'none';
     clearTimeout(hintTimer);
-    hint.style.visibility = '';
-    clearTimeout(toastTimer);
-    toast.style.display = 'none';
+    hint.style.visibility = aside.style.visibility = '';
+    hideNote();
   }
 
   function dismiss() {
@@ -1854,26 +1931,31 @@
     else window.removeEventListener('wheel', onWheel, { capture: true });
   }
 
-  // Whether the keyboard's focus is in a text field. A key pressed in a web component's text box seems to come from
+  // The text field the keyboard's focus is in, or null. A key pressed in a web component's text box seems to come from
   // the component itself, so the focus is followed into shadow roots: closed ones too, which Firefox lets
   // extensions see.
-  function isTyping() {
+  function typingIn() {
     let el = document.activeElement;
     for (let depth = 0; el && depth < 8; depth++) {
       const shadow = el.openOrClosedShadowRoot || el.shadowRoot;
       if (!shadow || !shadow.activeElement) break;
       el = shadow.activeElement;
     }
-    return !!el && (el.isContentEditable || /^(?:input|textarea|select)$/.test(el.localName || ''));
+    return el && (el.isContentEditable || /^(?:input|textarea|select)$/.test(el.localName || '')) ? el : null;
   }
 
   // ---- Saving ----
 
   // Saves the image or video the popup shows, as the full-size file it came from. The background script does the
-  // download: content scripts can't.
+  // download: content scripts can't. It answers once the download has started, and is then asked how it ended, over
+  // again while it goes on: Firefox stops a background script that has only waited for half a minute.
   async function save() {
     if (!shown || !full) return;
-    const url = full.currentSrc || full.src;
+    const url = addressShown();
+    if (saving.has(url)) {
+      note('Saving…', SAVING_NOTE);
+      return;
+    }
     // Saved already from this page: said so, rather than saved again under a numbered name, unless S comes again.
     if (savedNames.has(url) && saveAgain !== url) {
       const name = savedNames.get(url);
@@ -1884,29 +1966,47 @@
       return;
     }
     saveAgain = '';
+    saving.add(url);
+    // Said once it takes a moment, until it's saved.
+    const slow = setTimeout(note, SPINNER_AFTER, 'Saving…', SAVING_NOTE);
     let answer = null;
+    let started = false;
     try {
       const file = await pageFile(url);
       answer = await browser.runtime.sendMessage({ type: 'save', url, filename: fileNameFor(url), file });
+      while (answer && answer.result === 'saving') {
+        started = true;
+        answer = await browser.runtime.sendMessage({ type: 'saveEnd', id: answer.id });
+      }
     } catch (err) {
       // No background script to answer, or no file to send.
+      answer = null;
     }
+    clearTimeout(slow);
+    saving.delete(url);
     // Saved under the name it was given, so it can be found in the downloads.
     const result = answer && answer.result;
     if (result === 'saved') {
       savedNames.set(url, answer.name || '');
-      flyToDownloads();
+      if (addressShown() === url) flyToDownloads();
+      note(answer.name ? 'Saved ' + shortened(answer.name, 40) : 'Saved');
+    } else if (result === 'canceled') {
+      note('Not saved');
+    } else {
+      // Started, and then lost sight of, it may be saved or not.
+      note(started && result !== 'failed' ? "Firefox's downloads show whether it saved" : "Couldn't save", 3000);
     }
-    if (result === 'saved') note(answer.name ? 'Saved ' + shortened(answer.name, 40) : 'Saved');
-    else note(result === 'canceled' ? 'Not saved' : "Couldn't save");
   }
+
+  // The address of the file the popup shows, '' without one.
+  const addressShown = () => (shown && full ? full.currentSrc || full.src : '');
 
   // Once saved, a small copy of what the popup shows flies off to the window's top right corner, towards Firefox's
   // downloads button, along a curve: drawn into a canvas, which a video's frame can be too.
   function flyToDownloads() {
     if (!MOTION || !shown || !full || !hostBox || actualSize) return;
     // An image still loading would be drawn blank: the thumbnail standing in for it flies, or nothing does.
-    const seen = isStoodInFor(full) ? thumbImg : full;
+    const seen = isStoodInFor(full) || (!isLoaded(full) && thumbImg.style.display !== 'none') ? thumbImg : full;
     if (!isVideo(seen) && !seen.complete) return;
     const { left, top, width, height } = hostBox;
     const scale = Math.min(1, 320 / Math.max(width, height));
@@ -2296,6 +2396,8 @@
   );
   window.addEventListener('wheel', () => (steering = false), passive);
   window.addEventListener('blur', () => (hovered || shown) && hide());
+  // The line of keys goes by whether a text box has the focus.
+  ['focusin', 'focusout'].forEach((type) => window.addEventListener(type, () => shown && showHint(), passive));
   document.addEventListener('visibilitychange', () => document.hidden && hide());
   // Leaving the window (or entering a frame in it).
   document.addEventListener('mouseout', (event) => !event.relatedTarget && (hovered || shown) && hide(), passive);
@@ -2313,7 +2415,7 @@
         dismiss();
         return;
       }
-      if (!shown || event.altKey || event.ctrlKey || event.metaKey || isTyping()) return;
+      if (!shown || event.altKey || event.ctrlKey || event.metaKey || typingIn()) return;
       const video = isVideo(full) ? full : null;
       const arrow = { ArrowRight: 1, ArrowLeft: -1 }[event.key] || 0;
       // ← → move through a gallery and the page's images, and in a video on its own, back or on, and on to the

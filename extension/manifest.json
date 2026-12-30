@@ -11,7 +11,7 @@
     }
   },
   "icons": { "48": "icon.svg", "96": "icon.svg" },
-  "permissions": ["storage", "downloads"],
+  "permissions": ["storage", "downloads", "menus"],
   "host_permissions": ["<all_urls>"],
   "background": { "scripts": ["helpers.js", "settings.js", "background.js"] },
   "action": {

@@ -89,12 +89,13 @@
     const host = doc.querySelector('largitude-popup');
     // Fading out (opacity 0), it counts as closed.
     if (!host || host.style.display === 'none' || host.style.opacity === '0' || !host.matches(':popover-open')) return { open: false };
-    const [stage, hint, keys, info] = host.shadowRoot.children;
+    const [stage, hint, keys, info, aside] = host.shadowRoot.children;
     const children = [...stage.children];
     const media = children.filter((el) => el.localName === 'img' || el.localName === 'video');
     const full = media.length > 1 ? media[media.length - 1] : null;
     const src = full && full.style.display !== 'none' ? full.src.split('/').pop() : '';
-    const shown = (test) => children.find((el) => el.style.display !== 'none' && test(el.textContent));
+    // Under a popup too small for them, the size, that it's loading and notes are in the place of the line of keys.
+    const shown = (test) => [...children, aside].find((el) => el.style.display !== 'none' && test(el.textContent));
     const counter = shown((text) => /^\d+ \/ \d+$/.test(text));
     // The image's size, in the corner for a moment once it opens, and a note.
     const size = shown((text) => /^\d+ × \d+/.test(text));
@@ -119,6 +120,9 @@
       video: full && full.localName === 'video' ? full : null,
       hint: hint.style.display !== 'none' ? hint.textContent : '',
       hintBox: hint.getBoundingClientRect(),
+      hintSeen: hint.style.display !== 'none' && hint.style.opacity !== '0',
+      under: aside.style.display !== 'none' ? aside.textContent : '',
+      underBox: aside.getBoundingClientRect(),
       keys: keys.style.display !== 'none' ? keys : null,
       info: info && info.style.display !== 'none' ? info : null,
       stage,
@@ -725,6 +729,103 @@
     }
   }
 
+  // A GIF plays as it arrives, over its thumbnail, and the details opened meanwhile get its file's size once it's in.
+  async function checkGif() {
+    const box = document.createElement('div');
+    box.innerHTML = `<a href="images/anim-480x360.gif?first=8000&after=2500&run=${Date.now()}"><img src="images/thumb-200x150.svg" width="160" height="120" alt=""></a>`;
+    document.body.append(box);
+    try {
+      await away(document);
+      await wait(WARM_FOR + 100);
+      await hover(document, box.querySelector('img'));
+      await until(() => popupIn(document).open && popupIn(document).full, 3000);
+      const { full, stage } = popupIn(document);
+      const early = { loaded: full.complete, hidden: full.style.visibility === 'hidden', thumb: stage.firstElementChild.style.display !== 'none' };
+      pressReaches('i');
+      const before = popupIn(document).info ? popupIn(document).info.textContent : '';
+      await until(() => full.complete && stage.firstElementChild.style.display === 'none', 5000);
+      const after = { thumb: stage.firstElementChild.style.display !== 'none' };
+      report(!early.loaded && !early.hidden && early.thumb && !after.thumb, 'a GIF still loading shows over its thumbnail, playing what has come', `${JSON.stringify(early)}, then ${JSON.stringify(after)}`);
+      const sized = await until(() => /File\d/.test((popupIn(document).info || {}).textContent || ''), 1000);
+      report(/GIF/.test(before) && !/File/.test(before) && sized, "details opened while it loads get the file's size once it's in", `"${before}", then "${(popupIn(document).info || {}).textContent}"`);
+      pressReaches('i');
+    } finally {
+      await away(document);
+      box.remove();
+    }
+  }
+
+  // A popup too small for the size or a note says it in the place of the line of keys, which then comes back; with
+  // a text box in focus, that line says why keys don't work. Only with ?standalone, S is said to take a while, to
+  // fail, and to be lost sight of.
+  async function checkUnderneath() {
+    const box = document.createElement('div');
+    box.innerHTML = `<input type="text" aria-label="A text box"><input type="checkbox" aria-label="A checkbox">
+      <a href="images/small-150x150.svg?run=${Date.now()}"><img src="images/thumb-48x48.svg" width="48" height="48" alt=""></a>`;
+    document.body.append(box);
+    const [text, checkbox] = box.querySelectorAll('input');
+    const inWindow = (rect) => rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+    try {
+      await away(document);
+      await wait(WARM_FOR + 100);
+      await hover(document, box.querySelector('img'));
+      const said = await until(() => popupIn(document).under, 3000);
+      settled(document);
+      let popup = popupIn(document);
+      const inside = [...popup.stage.children].some((el) => el.style.display !== 'none' && /×/.test(el.textContent));
+      const back = await until(() => popupIn(document).hintSeen, 3000);
+      report(said === '150 × 150 · 3.1× larger' && !inside && inWindow(popup.underBox) && back && !popupIn(document).under, 'a small popup says its size underneath, and then the keys come back', `"${said}", inside ${inside}, keys back ${back}`);
+
+      // In a window that isn't the one in use, the browser moves the focus without an event.
+      const move = (el, type) => {
+        el[type === 'focusin' ? 'focus' : 'blur']();
+        if (!document.hasFocus()) el.dispatchEvent(new FocusEvent(type, { bubbles: true, composed: true }));
+      };
+      const keys = popupIn(document).hint;
+      move(text, 'focusin');
+      const typing = popupIn(document).hint;
+      const reached = pressReaches('s');
+      move(checkbox, 'focusin');
+      const field = popupIn(document).hint;
+      move(checkbox, 'focusout');
+      report(typing === 'Click outside the text box for keys' && field === 'Click outside the field for keys' && reached && popupIn(document).hint === keys && /save/.test(keys), 'while a text box has the focus, the line of keys says to click outside it', `"${typing}", "${field}", then "${popupIn(document).hint}"`);
+      if (!standalone) return;
+
+      const asked = [];
+      let end = null;
+      window.standaloneSave = (message) => {
+        asked.push(message.type);
+        return message.type === 'save' ? Promise.resolve({ result: 'saving', id: 5 }) : new Promise((resolve) => (end = resolve));
+      };
+      const noteIs = (words) => until(() => popupIn(document).note === words, 1500);
+      pressReaches('s');
+      const waiting = await noteIs('Saving…');
+      pressReaches('s');
+      end({ result: 'saving', id: 5 });
+      await wait(50);
+      const still = popupIn(document).note;
+      end({ result: 'failed' });
+      const failed = await noteIs("Couldn't save");
+      report(waiting && still === 'Saving…' && failed && asked.join() === 'save,saveEnd,saveEnd', "S says it's saving until the download has ended, and that it failed when it did", `${asked.join()}, "${still}", then "${popupIn(document).note}"`);
+      pressReaches('s');
+      await noteIs('Saving…');
+      end({ result: 'unknown' });
+      const unknown = await noteIs("Firefox's downloads show whether it saved");
+      pressReaches('s');
+      await noteIs('Saving…');
+      end({ result: 'saved', name: 'small(1).svg' });
+      const done = await noteIs('Saved small(1).svg');
+      pressReaches('s');
+      const again = await noteIs('Already saved as small(1).svg · S again for a copy');
+      popup = popupIn(document);
+      report(unknown && done && again && popup.under === popup.note && inWindow(popup.underBox), 'the name Firefox gave the file, and notes too long for a small popup, show underneath', `"${popup.under}", ${JSON.stringify(popup.underBox)}`);
+    } finally {
+      delete window.standaloneSave;
+      await away(document);
+      box.remove();
+    }
+  }
+
   // The share of a canvas's pixels with something drawn on them, from 0 to 1.
   function shareDrawn(canvas) {
     const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
@@ -1245,6 +1346,8 @@
     await checkLook();
     await checkStandIn();
     await checkStandInMore();
+    await checkGif();
+    await checkUnderneath();
     if (standalone) await checkCopyWhileLoading();
     await checkSizeAndInfo();
     await checkWarm();
